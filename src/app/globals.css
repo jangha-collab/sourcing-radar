@@ -1,0 +1,5 @@
+:root { --fg: #1a2233; --muted: #667085; --line: #d9dee7; --bg: #fff; --accent: #1d4ed8; --bad: #b42318; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6e9ef; --muted: #98a2b3; --line: #2b3342; --bg: #12161f; --accent: #7aa2ff; --bad: #f97066; } }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: var(--fg); background: var(--bg); }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
