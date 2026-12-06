@@ -1,0 +1,224 @@
+"use client";
+import { useMemo, useState } from "react";
+import { Field, NumInput, TextInput } from "@/components/fields";
+import { defaultSettings, defaultWorkspace, newId } from "@/lib/defaults";
+import { evaluateAll, skuCandidates } from "@/lib/evaluate";
+import { MARKETS } from "@/lib/markets";
+import { allocateSku, registerBrand, resolveBrand } from "@/lib/sku";
+import type { EvaluatedRow, OptionRow, Product, RowStatus, Settings, Workspace } from "@/lib/types";
+import { useLocalState } from "@/lib/useLocalState";
+import { formatWeight, validateProduct } from "@/lib/validate";
+import { weightPromptFor } from "@/lib/weightPrompt";
+
+const STATUS_LABEL: Record<RowStatus, string> = {
+  pass: "통과",
+  fail: "마진 미달",
+  "needs-check": "확인 필요",
+  "excluded-brand": "제외(브랜드)",
+  "excluded-sold": "제외(sold)",
+};
+
+const newOption = (): OptionRow => ({
+  id: newId(), nameEn: "", nameLocal: "", priceLocal: null, imageUrl: "", siteName: "", siteUrl: "",
+  basePriceKrw: null, discountPct: null, discountKrw: null, shippingKrw: null, checkedAt: "",
+});
+const newProduct = (mode: Product["mode"], rank: number, category: string): Product => ({
+  id: newId(), mode, rank, shopeeUrl: "", sold: null, listedAt: "", brand: "", category, nameEn: "", nameLocal: "", nameKo: "",
+  weightG: null, weightSource: "", mainImageUrl: "", sku: "", options: [newOption()],
+});
+const nowLocal = () => new Date().toLocaleString("sv-SE").slice(0, 16);
+
+export default function WorkPage() {
+  const [settings] = useLocalState<Settings>("radar.settings", defaultSettings, (saved, fresh) => ({ ...fresh, ...(saved as Partial<Settings>), perMarket: { ...fresh.perMarket, ...((saved as Settings).perMarket ?? {}) } }));
+  const [ws, , updateWs] = useLocalState<Workspace>("radar.workspace", defaultWorkspace);
+  const [msg, setMsg] = useState("");
+  const [incOptions, setIncOptions] = useState(true);
+  const [incImages, setIncImages] = useState(false);
+
+  const market = MARKETS[ws.market];
+  const m = settings.perMarket[ws.market];
+  const rows = useMemo(() => evaluateAll(settings, m, ws.products), [settings, m, ws.products]);
+  const counts = rows.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] ?? 0) + 1), a), {});
+
+  const patchProduct = (id: string, patch: Partial<Product>) => updateWs((w) => ({ ...w, products: w.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
+  const patchOption = (pid: string, oid: string, patch: Partial<OptionRow>) =>
+    updateWs((w) => ({ ...w, products: w.products.map((p) => (p.id === pid ? { ...p, options: p.options.map((o) => (o.id === oid ? { ...o, ...patch } : o)) } : p)) }));
+
+  function assignSkus() {
+    const notes: string[] = [];
+    let state = ws.skuState;
+    const given = new Map<string, string>();
+    for (const p of skuCandidates(rows)) {
+      const cat = settings.categories.find((c) => c.code === p.category)?.code;
+      if (!cat) { notes.push(`'${p.nameEn || p.nameKo || p.id}': 카테고리 코드를 선택해 주세요.`); continue; }
+      if (!p.brand.trim()) { notes.push(`'${p.nameEn || p.id}': 브랜드가 비어 있습니다.`); continue; }
+      const r = resolveBrand(state, p.brand);
+      if (r.status === "conflict") { notes.push(`'${p.brand}': ${r.message}`); continue; }
+      if (r.status === "new") state = registerBrand(state, p.brand, r.code);
+      const a = allocateSku(state, cat, r.code);
+      state = a.state;
+      given.set(p.id, a.sku);
+    }
+    updateWs((w) => ({ ...w, skuState: state, products: w.products.map((p) => (given.has(p.id) ? { ...p, sku: given.get(p.id)! } : p)) }));
+    setMsg(`SKU ${given.size}개를 부여했습니다.${notes.length ? " 처리하지 못한 항목: " + notes.join(" / ") : ""}`);
+  }
+
+  async function download() {
+    const res = await fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rows, options: { includeOptions: incOptions, includeImages: incImages, marketName: market.name, currency: market.currencyLabel } }),
+    });
+    if (!res.ok) return setMsg(`내보내기 실패: ${(await res.json().catch(() => ({}))).error ?? res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sourcing_${ws.market}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const copyWeightPrompt = async () => {
+    const names = ws.products.filter((p) => p.weightG === null).map((p) => p.nameEn || p.nameKo).filter(Boolean);
+    if (!names.length) return setMsg("무게가 비어 있는 상품이 없습니다.");
+    try { await navigator.clipboard.writeText(weightPromptFor(names)); setMsg(`무게 미입력 ${names.length}개 상품의 프롬프트를 복사했습니다. AI 답을 상품 순서대로 무게 칸에 붙여 넣으세요(추정치로 표시됩니다).`); }
+    catch { setMsg("복사에 실패했습니다. 브라우저 권한을 확인해 주세요."); }
+  };
+
+  return (
+    <main>
+      <h1>작업</h1>
+      <p className="muted">쇼피 샵의 상품을 입력하면 한국 구매가와 비교해 마진을 계산합니다. 설정이 비어 있으면 결과가 &quot;확인 필요&quot;로 나옵니다. 이 데이터는 이 브라우저에 저장됩니다.</p>
+
+      <h2>1. 시장 · 샵</h2>
+      <div className="grid">
+        <Field label="시장">
+          <select value={ws.market} onChange={(e) => updateWs((w) => ({ ...w, market: e.target.value as Workspace["market"] }))}>
+            {settings.markets.map((c) => <option key={c} value={c}>{MARKETS[c].name} ({MARKETS[c].currencyLabel})</option>)}
+          </select>
+        </Field>
+        <Field label="셀러 샵 URL"><TextInput value={ws.shop.url} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, url: v } }))} /></Field>
+        <Field label="샵명"><TextInput value={ws.shop.name} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, name: v } }))} /></Field>
+        <Field label="등록 상품 수"><NumInput value={ws.shop.products} step={1} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, products: v } }))} /></Field>
+        <Field label="평점"><NumInput value={ws.shop.rating} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, rating: v } }))} /></Field>
+        <Field label="팔로워 수"><NumInput value={ws.shop.followers} step={1} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, followers: v } }))} /></Field>
+        <Field label="가입일(Joined)"><TextInput value={ws.shop.joined} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, joined: v } }))} /></Field>
+      </div>
+      {ws.shop.url && <p><a href={ws.shop.url} target="_blank" rel="noreferrer">원본 샵 열기 ↗</a></p>}
+
+      <h2>2. 상품 ({ws.products.length})</h2>
+      <div className="row">
+        <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Top Sales", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Top Sales 상품</button>
+        <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Latest", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Latest 상품</button>
+        <button onClick={copyWeightPrompt}>무게 추정 프롬프트 복사</button>
+      </div>
+
+      {ws.products.map((p) => {
+        const issues = validateProduct({ globalName: p.nameEn, optionNames: p.options.map((o) => o.nameEn), weightG: p.weightG, category: p.category, brand: p.brand });
+        return (
+          <div className="card" key={p.id}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>{p.mode} #{p.rank ?? "-"} {p.sku && <span className="s-pass">· {p.sku}</span>}</strong>
+              <button className="danger" onClick={() => confirm("이 상품을 삭제할까요?") && updateWs((w) => ({ ...w, products: w.products.filter((x) => x.id !== p.id) }))}>삭제</button>
+            </div>
+            <div className="grid" style={{ marginTop: 8 }}>
+              <Field label="쇼피 상품 URL"><TextInput value={p.shopeeUrl} onChange={(v) => patchProduct(p.id, { shopeeUrl: v })} /></Field>
+              <Field label="sold 수"><NumInput value={p.sold} step={1} onChange={(v) => patchProduct(p.id, { sold: v })} /></Field>
+              <Field label="등록일"><input type="date" value={p.listedAt} onChange={(e) => patchProduct(p.id, { listedAt: e.target.value })} /></Field>
+              <Field label="브랜드"><TextInput value={p.brand} onChange={(v) => patchProduct(p.id, { brand: v })} /></Field>
+              <Field label="카테고리">
+                <select value={p.category} onChange={(e) => patchProduct(p.id, { category: e.target.value })}>
+                  <option value="">선택</option>
+                  {settings.categories.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+                </select>
+              </Field>
+              <Field label="글로벌 상품명(영문, 20~120자)"><TextInput value={p.nameEn} onChange={(v) => patchProduct(p.id, { nameEn: v })} /></Field>
+              <Field label={`현지 상품명(${market.localLanguage})`}><TextInput value={p.nameLocal} onChange={(v) => patchProduct(p.id, { nameLocal: v })} /></Field>
+              <Field label="한글 상품명"><TextInput value={p.nameKo} onChange={(v) => patchProduct(p.id, { nameKo: v })} /></Field>
+              <Field label="무게(g)" hint={p.weightG !== null ? `표시: ${formatWeight(p.weightG)}g` : undefined}>
+                <div className="row">
+                  <NumInput value={p.weightG} step={0.1} min={0} onChange={(v) => patchProduct(p.id, { weightG: v === null ? null : Math.round(v * 10) / 10, weightSource: v === null ? "" : p.weightSource || "실측" })} />
+                  <select value={p.weightSource} onChange={(e) => patchProduct(p.id, { weightSource: e.target.value as Product["weightSource"] })}>
+                    <option value="">출처</option><option value="실측">실측</option><option value="추정">추정</option>
+                  </select>
+                </div>
+              </Field>
+              <Field label="대표 이미지 URL"><TextInput value={p.mainImageUrl} onChange={(v) => patchProduct(p.id, { mainImageUrl: v })} /></Field>
+            </div>
+            {issues.length > 0 && (
+              <ul className="bad" style={{ fontSize: 13 }}>{issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
+            )}
+
+            <div className="tablewrap" style={{ marginTop: 8 }}>
+              <table>
+                <thead><tr><th>옵션(영문)</th><th>옵션(현지어)</th><th>현지 판매가({market.currencyLabel})</th><th>구매처</th><th>구매처 URL</th><th>기본가(원)</th><th>할인율(%)</th><th>정액할인(원)</th><th>배송비(원)</th><th>확인 시각</th><th /></tr></thead>
+                <tbody>
+                  {p.options.map((o) => (
+                    <tr key={o.id}>
+                      <td><TextInput value={o.nameEn} onChange={(v) => patchOption(p.id, o.id, { nameEn: v })} /></td>
+                      <td><TextInput value={o.nameLocal} onChange={(v) => patchOption(p.id, o.id, { nameLocal: v })} /></td>
+                      <td><NumInput value={o.priceLocal} onChange={(v) => patchOption(p.id, o.id, { priceLocal: v })} /></td>
+                      <td>
+                        <select value={o.siteName} onChange={(e) => { const site = settings.sites.find((x) => x.name === e.target.value); patchOption(p.id, o.id, { siteName: e.target.value, discountPct: o.discountPct ?? site?.defaultDiscountPct ?? null }); }}>
+                          <option value="">선택</option>
+                          {[...settings.sites].filter((x) => x.enabled).sort((a, b) => a.priority - b.priority).map((x) => <option key={x.id} value={x.name}>{x.name}</option>)}
+                        </select>
+                      </td>
+                      <td><TextInput value={o.siteUrl} onChange={(v) => patchOption(p.id, o.id, { siteUrl: v })} /></td>
+                      <td><NumInput value={o.basePriceKrw} onChange={(v) => patchOption(p.id, o.id, { basePriceKrw: v, checkedAt: o.checkedAt || nowLocal() })} /></td>
+                      <td><NumInput value={o.discountPct} onChange={(v) => patchOption(p.id, o.id, { discountPct: v })} /></td>
+                      <td><NumInput value={o.discountKrw} onChange={(v) => patchOption(p.id, o.id, { discountKrw: v })} /></td>
+                      <td><NumInput value={o.shippingKrw} onChange={(v) => patchOption(p.id, o.id, { shippingKrw: v })} /></td>
+                      <td><TextInput value={o.checkedAt} onChange={(v) => patchOption(p.id, o.id, { checkedAt: v })} /></td>
+                      <td><button className="danger" disabled={p.options.length === 1} onClick={() => patchProduct(p.id, { options: p.options.filter((x) => x.id !== o.id) })}>×</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button style={{ marginTop: 8 }} onClick={() => patchProduct(p.id, { options: [...p.options, { ...newOption(), siteName: p.options.at(-1)?.siteName ?? "" }] })}>+ 옵션 행</button>
+          </div>
+        );
+      })}
+
+      <h2>3. 판정 결과</h2>
+      <p className="muted">
+        최소 마진율 {settings.minMarginPct}% · 최소 sold {settings.minSold}개 · 환율 {m.fxKrwPerLocal ?? "미설정"}
+        {m.fxDate ? ` (${m.fxDate}, ${m.fxSource || "출처 미기재"})` : ""}
+      </p>
+      <p>
+        {(Object.keys(STATUS_LABEL) as RowStatus[]).map((s) => <span key={s} style={{ marginRight: 12 }} className={`s-${s}`}>{STATUS_LABEL[s]} {counts[s] ?? 0}</span>)}
+      </p>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th>SKU</th><th>상품</th><th>옵션</th><th>판정</th><th>실구매가</th><th>국제물류비</th><th>마진금액</th><th>마진율</th><th>사유</th></tr></thead>
+          <tbody>
+            {rows.map((r: EvaluatedRow) => (
+              <tr key={r.option.id}>
+                <td>{r.product.sku || "-"}</td>
+                <td>{r.product.nameKo || r.product.nameEn || "(이름 없음)"}</td>
+                <td>{r.option.nameEn}</td>
+                <td className={`s-${r.status}`}>{STATUS_LABEL[r.status]}</td>
+                <td>{r.effectivePurchaseKrw?.toLocaleString() ?? "-"}</td>
+                <td>{r.intlShippingKrw?.toLocaleString() ?? "-"}</td>
+                <td>{r.marginKrw === null ? "-" : Math.round(r.marginKrw).toLocaleString()}</td>
+                <td>{r.marginRatePct === null ? "-" : r.marginRatePct.toFixed(1) + "%"}</td>
+                <td className="muted">{r.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2>4. SKU · Excel</h2>
+      <div className="row">
+        <button className="primary" onClick={assignSkus} disabled={skuCandidates(rows).length === 0}>통과 상품에 SKU 부여 ({skuCandidates(rows).length})</button>
+        <label><input type="checkbox" checked={incOptions} onChange={(e) => setIncOptions(e.target.checked)} /> 옵션 행 포함</label>
+        <label><input type="checkbox" checked={incImages} onChange={(e) => setIncImages(e.target.checked)} /> 이미지 URL 포함</label>
+        <button onClick={download} disabled={rows.length === 0}>Excel 다운로드</button>
+      </div>
+      {msg && <p role="status">{msg}</p>}
+      <p className="muted">SKU는 한 번 부여하면 바뀌지 않습니다. 브랜드 코드가 다른 브랜드와 겹치면 안내가 나오며, 그 상품은 건너뜁니다.</p>
+    </main>
+  );
+}
