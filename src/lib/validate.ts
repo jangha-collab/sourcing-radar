@@ -24,7 +24,7 @@ export function validateProduct(p: ProductDraft): Issue[] {
     issues.push({ field: "globalName", level: "error", message: "글로벌 상품명이 비어 있습니다." });
   } else {
     // 영문 여부: 한글·한자·가나 등 비라틴 문자가 섞여 있으면 오류
-    if (/[^\u0000-\u007F -ɏ‐-‧‰-⁞]/.test(p.globalName)) {
+    if (/[^\u0000-\u007F\u00A0-\u024F\u2010-\u2027\u2030-\u205E]/.test(p.globalName)) {
       issues.push({ field: "globalName", level: "error", message: "글로벌 상품명은 영문으로만 입력해야 합니다. 한글·현지어를 제거해 주세요." });
     }
     const len = p.globalName.trim().length;
