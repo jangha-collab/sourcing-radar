@@ -4,6 +4,7 @@ import { Field, NumInput, TextInput } from "@/components/fields";
 import { defaultSettings, newId } from "@/lib/defaults";
 import { isValidCategoryCode } from "@/lib/sku";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
+import { TEMPLATE_COUNTRIES } from "@/lib/template";
 import type { MarketSettings, Settings } from "@/lib/types";
 import { useLocalState } from "@/lib/useLocalState";
 
@@ -15,6 +16,7 @@ export default function SettingsPage() {
   const m = s.perMarket[mk];
   const setM = (patch: Partial<MarketSettings>) => update((v) => ({ ...v, perMarket: { ...v.perMarket, [mk]: { ...v.perMarket[mk], ...patch } } }));
   const [brandDraft, setBrandDraft] = useState("");
+  const [importMsg, setImportMsg] = useState("");
   const [catDraft, setCatDraft] = useState({ name: "", code: "" });
 
   const dupCodes = s.categories.filter((c, i) => s.categories.findIndex((x) => x.code === c.code) !== i).map((c) => c.code);
@@ -22,7 +24,7 @@ export default function SettingsPage() {
   return (
     <main>
       <h1>설정</h1>
-      <p className="muted">환율·수수료·세금·물류비는 코드에 고정하지 않고 여기서 관리합니다. 비워 둔 값은 0이 아니라 &quot;계산 불가&quot;로 처리됩니다. 값의 출처와 기준일을 함께 적어 두세요. 이 설정은 이 브라우저에 저장됩니다.</p>
+      <p className="muted">환율·수수료·배송비는 코드에 고정하지 않고 가져온 파일의 값을 씁니다. 값이 없으면 0이 아니라 &quot;계산 불가&quot;로 처리됩니다. 이 설정은 이 브라우저에 저장됩니다.</p>
 
       <h2>기준값</h2>
       <div className="grid">
@@ -40,6 +42,48 @@ export default function SettingsPage() {
         </Field>
       </div>
 
+      <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
+      <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>
+      <div className="card">
+        <input type="file" accept=".xlsx" onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setImportMsg("읽는 중…");
+          const body = new FormData();
+          body.append("file", file);
+          const res = await fetch("/api/import-template", { method: "POST", body });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.config) return setImportMsg(`가져오기 실패: ${data.error ?? res.status}`);
+          update((v) => ({ ...v, template: data.config }));
+          setImportMsg(`가져왔습니다.${data.warnings?.length ? " " + data.warnings.join(" / ") : ""}`);
+        }} />
+        {importMsg && <p role="status">{importMsg}</p>}
+        {s.template ? (
+          <>
+            <p className="muted">출처: {s.template.source} · 가져온 날짜: {s.template.importedAt.slice(0, 10)}</p>
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>국가</th><th>GST</th><th>적용 환율</th><th>PG 수수료율</th><th>총 수수료율</th><th>배송비 구간 수</th></tr></thead>
+                <tbody>
+                  {TEMPLATE_COUNTRIES.map((c) => {
+                    const f = s.template!.countries[c];
+                    return f ? (
+                      <tr key={c}><td>{c}</td><td>{(f.gst * 100).toFixed(2)}%</td><td>{f.fxKrwPerLocal}</td><td>{(f.pg * 100).toFixed(2)}%</td><td>{(f.feeTotal * 100).toFixed(2)}%</td><td>{f.shipping.length}</td></tr>
+                    ) : (
+                      <tr key={c}><td>{c}</td><td colSpan={5} className="muted">값 없음</td></tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="bad">아직 가져온 값이 없습니다. 값이 없으면 모든 상품이 &quot;확인 필요&quot;로 나옵니다.</p>
+        )}
+        <button className="danger" disabled={!s.template} onClick={() => update((v) => ({ ...v, template: null }))}>가져온 값 지우기</button>
+      </div>
+
       <h2>시장별 설정</h2>
       <div className="row">
         {MARKET_CODES.map((c) => (
@@ -48,20 +92,6 @@ export default function SettingsPage() {
       </div>
       <div className="card">
         <p className="muted">통화는 시장과 자동 연결됩니다: {MARKETS[mk].currencyLabel}. 현지어(2차): {MARKETS[mk].localLanguage}.</p>
-        <div className="grid">
-          <Field label={`환율(원 / 1 ${MARKETS[mk].currencyLabel})`}><NumInput value={m.fxKrwPerLocal} onChange={(v) => setM({ fxKrwPerLocal: v })} /></Field>
-          <Field label="환율 출처"><TextInput value={m.fxSource} onChange={(v) => setM({ fxSource: v })} placeholder="예: 하나은행 매매기준율" /></Field>
-          <Field label="환율 기준일"><input type="date" value={m.fxDate} onChange={(e) => setM({ fxDate: e.target.value })} /></Field>
-          <Field label="시장별 세금(GST 등, %)"><NumInput value={m.taxRatePct} onChange={(v) => setM({ taxRatePct: v })} /></Field>
-          <Field label="쇼피 수수료(%)"><NumInput value={m.shopeeFeeRatePct} onChange={(v) => setM({ shopeeFeeRatePct: v })} /></Field>
-          <Field label="결제 수수료(%)"><NumInput value={m.paymentFeeRatePct} onChange={(v) => setM({ paymentFeeRatePct: v })} /></Field>
-          <Field label="출금 수수료(%)"><NumInput value={m.payoutFeeRatePct} onChange={(v) => setM({ payoutFeeRatePct: v })} /></Field>
-          <Field label="환전 비용(%)"><NumInput value={m.fxFeeRatePct} onChange={(v) => setM({ fxFeeRatePct: v })} /></Field>
-          <Field label="국제 물류비 기본료(원)"><NumInput value={m.intlBaseKrw} onChange={(v) => setM({ intlBaseKrw: v })} /></Field>
-          <Field label="국제 물류비 g당(원)" hint="물류비 = 기본료 + 무게(g) × g당"><NumInput value={m.intlPerGramKrw} onChange={(v) => setM({ intlPerGramKrw: v })} /></Field>
-          <Field label="국내 배송·포장비(원)"><NumInput value={m.domesticPackKrw} onChange={(v) => setM({ domesticPackKrw: v })} /></Field>
-        </div>
-
         <h2>제외 브랜드 ({MARKETS[mk].name})</h2>
         <p className="muted">이 브랜드의 상품은 분석에서 건너뛰고 제외 사유를 기록합니다. 대소문자·공백·기호는 무시합니다.</p>
         <div className="row">

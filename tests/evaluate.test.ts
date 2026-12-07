@@ -2,26 +2,18 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../src/lib/defaults";
 import { evaluateAll, evaluateRow, skuCandidates } from "../src/lib/evaluate";
-import { allocateSku } from "../src/lib/sku";
-import { emptySkuState } from "../src/lib/sku";
+import { importTemplate } from "../src/lib/importTemplate";
+import { allocateSku, emptySkuState } from "../src/lib/sku";
+import { CHART_SHEET, FEE_SHEET, SHIP_SHEET } from "../src/lib/template";
+import type { CountryFees, TemplateConfig } from "../src/lib/template";
+import type { OptionRow, Product, Settings } from "../src/lib/types";
 import { buildWorkbook } from "../src/lib/xlsx";
-import type { MarketSettings, OptionRow, Product } from "../src/lib/types";
 
-const settings = defaultSettings();
-settings.minMarginPct = 20;
-settings.minSold = 30;
-const market: MarketSettings = {
-  ...settings.perMarket.TW,
-  fxKrwPerLocal: 40,
-  taxRatePct: 0,
-  shopeeFeeRatePct: 5,
-  paymentFeeRatePct: 2,
-  payoutFeeRatePct: 1,
-  fxFeeRatePct: 1,
-  intlBaseKrw: 1000,
-  intlPerGramKrw: 5,
-  domesticPackKrw: 500,
-};
+// 시험용 가상 값(실제 수수료·배송비가 아님). TW는 GST 열이 없다.
+const twFees: CountryFees = { gst: 0, fxKrwPerLocal: 40, pg: 0.02, feeTotal: 0.1, shipping: Array.from({ length: 300 }, (_, i) => [(i + 1) * 10, 1 + i * 0.1] as [number, number]) };
+const template: TemplateConfig = { source: "test.xlsx", importedAt: "2026-12-07T00:00:00.000Z", countries: { TW: twFees } };
+
+const settings: Settings = { ...defaultSettings(), minMarginPct: 20, minSold: 30, template };
 
 const opt = (over: Partial<OptionRow> = {}): OptionRow => ({
   id: "o", nameEn: "50ml", nameLocal: "", priceLocal: 600, imageUrl: "", siteName: "올리브영", siteUrl: "",
@@ -33,37 +25,40 @@ const prod = (over: Partial<Product> = {}): Product => ({
   mainImageUrl: "", sku: "", options: [opt()], ...over,
 });
 
-describe("evaluateRow", () => {
-  it("통과: 판매대금 24,000원 / 구매 9,000 + 포장 500 + 물류 1,500 / 수수료 9%", () => {
-    const r = evaluateRow(settings, market, prod(), opt());
+describe("evaluateRow (마진차트 공식)", () => {
+  it("통과: (600 − 60 − 12 − 2×…배송) × 40 − 9000/1.1", () => {
+    const r = evaluateRow(settings, "TW", prod(), opt());
+    // 배송: 100g 구간 → 1 + 9×0.1 = 1.9, (600 − 60 − 12 − 1.9) × 40 = 21044, 9000/1.1 = 8181.82 → 12862.18
     expect(r.status).toBe("pass");
-    expect(r.effectivePurchaseKrw).toBe(9000);
-    expect(r.intlShippingKrw).toBe(1500);
-    // 24000 - 2160(9%) - 9000 - 500 - 1500 = 10840 → 45.2%
-    expect(r.marginKrw).toBeCloseTo(10840, 5);
-    expect(r.marginRatePct).toBeCloseTo(45.17, 1);
+    expect(r.marginKrw).toBeCloseTo(12862.18, 2);
+    // 마진율 = 12862.18 / (600 × 40) = 0.5359 → 53.59%
+    expect(r.marginRatePct).toBeCloseTo(53.59, 2);
+    expect(r.sheetPurchase).toEqual({ m: 10000, n: 0.1, final: 9000 });
   });
   it("제외 브랜드는 가격과 무관하게 제외, 사유 기록", () => {
-    const r = evaluateRow(settings, market, prod({ brand: "ROM&ND" }), opt());
+    const r = evaluateRow(settings, "TW", prod({ brand: "ROM&ND" }), opt());
     expect(r.status).toBe("excluded-brand");
     expect(r.reason).toContain("제외 브랜드");
   });
   it("sold 미달은 제외", () => {
-    expect(evaluateRow(settings, market, prod({ sold: 10 }), opt()).status).toBe("excluded-sold");
+    expect(evaluateRow(settings, "TW", prod({ sold: 10 }), opt()).status).toBe("excluded-sold");
   });
   it("마진 미달은 fail", () => {
-    expect(evaluateRow(settings, market, prod(), opt({ basePriceKrw: 22000 })).status).toBe("fail");
+    expect(evaluateRow(settings, "TW", prod(), opt({ basePriceKrw: 22000, discountPct: 0 })).status).toBe("fail");
   });
-  it("환율이 없으면 확인 필요, 0으로 계산하지 않는다", () => {
-    const r = evaluateRow(settings, { ...market, fxKrwPerLocal: null }, prod(), opt());
+  it("가져온 설정이 없으면 확인 필요, 0으로 계산하지 않는다", () => {
+    const r = evaluateRow({ ...settings, template: null }, "TW", prod(), opt());
     expect(r.status).toBe("needs-check");
-    expect(r.reason).toContain("환율");
+    expect(r.reason).toContain("가져오기");
     expect(r.marginRatePct).toBeNull();
   });
-  it("무게가 없으면 국제 물류비를 알 수 없어 확인 필요", () => {
-    const r = evaluateRow(settings, market, prod({ weightG: null }), opt());
+  it("무게가 없으면 확인 필요", () => {
+    const r = evaluateRow(settings, "TW", prod({ weightG: null }), opt());
     expect(r.status).toBe("needs-check");
-    expect(r.reason).toContain("국제 물류비");
+    expect(r.reason).toContain("무게");
+  });
+  it("노출 판매가가 없으면 확인 필요", () => {
+    expect(evaluateRow(settings, "TW", prod(), opt({ priceLocal: null })).status).toBe("needs-check");
   });
 });
 
@@ -73,14 +68,12 @@ describe("샘플 20개 상품(옵션 포함) 검수", () => {
       id: `p${i}`,
       brand: ["CNP", "ANUA", "ETUDE", "ROM&ND"][i % 4],
       rank: i + 1,
-      options: [opt({ id: `a${i}` }), opt({ id: `b${i}`, nameEn: "100ml", basePriceKrw: i % 5 === 0 ? 22000 : 12000 })],
+      options: [opt({ id: `a${i}` }), opt({ id: `b${i}`, nameEn: "100ml", basePriceKrw: i % 5 === 0 ? 22000 : 12000, discountPct: 0 })],
     }),
   );
-  const rows = evaluateAll(settings, market, products);
+  const rows = evaluateAll(settings, "TW", products);
 
-  it("옵션 행 수만큼 행이 생긴다", () => {
-    expect(rows).toHaveLength(40);
-  });
+  it("옵션 행 수만큼 행이 생긴다", () => expect(rows).toHaveLength(40));
 
   it("SKU가 중복 없이 부여되고, 재현 가능하다", () => {
     const give = () => {
@@ -97,26 +90,72 @@ describe("샘플 20개 상품(옵션 포함) 검수", () => {
     const first = give();
     expect(new Set(first).size).toBe(first.length);
     expect(give()).toEqual(first);
-    // 제외 브랜드(ROM&ND)는 후보에서 빠진다
     expect(skuCandidates(rows).some((p) => p.brand === "ROM&ND")).toBe(false);
   });
 
-  it("Excel에 통과·제외가 시트별로 나뉘어 나온다", async () => {
-    const buf = await buildWorkbook(rows, { includeOptions: true, includeImages: false, marketName: "대만", currency: "TWD" });
+  const exportOpts = { includeOptions: true, includeImages: false, marketName: "대만", currency: "NTD", market: "TW" as const, categoryNames: { BE: "Beauty" }, template };
+  const load = async (opts = exportOpts) => {
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
-    const count = (name: string) => wb.getWorksheet(name)!.rowCount - 1;
-    expect(count("통과")).toBe(rows.filter((r) => r.status === "pass").length);
-    expect(count("제외")).toBe(rows.filter((r) => r.status.startsWith("excluded")).length);
-    expect(count("마진 미달")).toBe(rows.filter((r) => r.status === "fail").length);
-    expect(count("통과") + count("제외") + count("마진 미달") + count("확인 필요")).toBe(40);
+    await wb.xlsx.load((await buildWorkbook(rows, opts)) as unknown as ArrayBuffer);
+    return wb;
+  };
+
+  it("마진차트 시트는 통과 행만, 18행 헤더·19행부터 데이터로 나온다", async () => {
+    const wb = await load();
+    const ws = wb.getWorksheet(CHART_SHEET)!;
+    expect(ws.getCell("A18").value).toBe("SKU");
+    expect(ws.getCell("O18").value).toBe("최종 구매가격");
+    expect(ws.getCell("AA18").value).toBe("노출 판매가");
+    expect(ws.getCell("AR18").value).toBe("마진");
+    expect(ws.getCell("J17").value).toBe(0.5);
+    const pass = rows.filter((r) => r.status === "pass");
+    // 데이터가 끝난 뒤 첫 행은 입력이 비어 있다
+    expect(ws.getCell(`C${19 + pass.length - 1}`).value).toBeTruthy();
+    expect(ws.getCell(`C${19 + pass.length}`).value).toBeNull();
+    expect(ws.getColumn("P").hidden).toBe(true);
+    expect(ws.getColumn("AD").hidden).toBe(true);
   });
 
-  it("옵션 행 제외 옵션을 끄면 상품당 1행", async () => {
-    const buf = await buildWorkbook(rows, { includeOptions: false, includeImages: false, marketName: "대만", currency: "TWD" });
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
-    const total = wb.worksheets.reduce((n, w) => n + w.rowCount - 1, 0);
-    expect(total).toBeLessThanOrEqual(20);
+  it("수식은 원본과 같은 모양이고, 설정 시트 값이 같은 위치에 있다", async () => {
+    const wb = await load();
+    const ws = wb.getWorksheet(CHART_SHEET)!;
+    const f = (a: string) => (ws.getCell(a).value as { formula: string }).formula;
+    expect(f("O19")).toBe("(1-N19)*M19");
+    expect(f("J19")).toBe('IFERROR(O19*(1+$J$17),"")');
+    expect(f("AC19")).toContain("_xlfn.XLOOKUP($K19, '■ 국가별 배송비'!$AC$3:$AC1701, '■ 국가별 배송비'!$AD$3:$AD1701, 0, 1)");
+    expect(f("AC19")).toContain("'■ 수수료 세팅'!$E$5");
+    expect(wb.getWorksheet(FEE_SHEET)!.getCell("E5").value).toBe(40);
+    expect(wb.getWorksheet(FEE_SHEET)!.getCell("Q5").value).toBe(0.1);
+    expect(wb.getWorksheet(SHIP_SHEET)!.getCell("AC3").value).toBe(10);
+    expect(wb.getWorksheet(SHIP_SHEET)!.getCell("AD3").value).toBe(1);
+    // 캐시 값이 엔진과 같다
+    const first = rows.find((r) => r.status === "pass")!;
+    expect((ws.getCell("AC19").value as { result: number }).result).toBeCloseTo(first.marginKrw!, 2);
+  });
+
+  it("다른 상태는 별도 시트로 나뉜다", async () => {
+    const wb = await load();
+    const count = (name: string) => wb.getWorksheet(name)!.rowCount - 1;
+    expect(count("제외")).toBe(rows.filter((r) => r.status.startsWith("excluded")).length);
+    expect(count("마진 미달")).toBe(rows.filter((r) => r.status === "fail").length);
+    expect(wb.getWorksheet("통과")).toBeUndefined();
+  });
+
+  it("옵션 행을 끄면 상품당 1행", async () => {
+    const wb = await load({ ...exportOpts, includeOptions: false });
+    const chart = wb.getWorksheet(CHART_SHEET)!;
+    let n = 0;
+    for (let r = 19; r < 19 + 40; r++) if (chart.getCell(`C${r}`).value) n++;
+    const others = ["확인 필요", "마진 미달", "제외"].reduce((s, name) => s + wb.getWorksheet(name)!.rowCount - 1, 0);
+    expect(n + others).toBeLessThanOrEqual(20);
+  });
+
+  it("내보낸 파일에서 설정을 다시 가져오면 같은 값이 나온다(왕복)", async () => {
+    const buf = await buildWorkbook(rows, exportOpts);
+    const back = await importTemplate(buf, "roundtrip.xlsx");
+    expect(back.config?.countries.TW?.fxKrwPerLocal).toBe(40);
+    expect(back.config?.countries.TW?.shipping).toHaveLength(300);
+    expect(back.config?.countries.MY).toBeUndefined();
+    expect(back.warnings.some((w) => w.startsWith("MY"))).toBe(true);
   });
 });

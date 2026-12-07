@@ -3,17 +3,6 @@ import { emptySkuState } from "./sku";
 import type { MarketSettings, Settings, Workspace } from "./types";
 
 export const emptyMarketSettings = (code: MarketCode): MarketSettings => ({
-  fxKrwPerLocal: null,
-  fxSource: "",
-  fxDate: "",
-  taxRatePct: null,
-  shopeeFeeRatePct: null,
-  paymentFeeRatePct: null,
-  payoutFeeRatePct: null,
-  fxFeeRatePct: null,
-  intlBaseKrw: null,
-  intlPerGramKrw: null,
-  domesticPackKrw: null,
   excludedBrands: [...DEFAULT_EXCLUDED_BRANDS[code]],
 });
 
@@ -22,6 +11,7 @@ export const defaultSettings = (): Settings => ({
   perMarket: Object.fromEntries(MARKET_CODES.map((c) => [c, emptyMarketSettings(c)])) as Settings["perMarket"],
   minMarginPct: 20,
   minSold: 30,
+  template: null,
   sites: [
     { id: "enuri", name: "에누리", enabled: true, priority: 1, defaultDiscountPct: 0 },
     { id: "danawa", name: "다나와", enabled: true, priority: 2, defaultDiscountPct: 0 },

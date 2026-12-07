@@ -1,21 +1,8 @@
 import type { MarketCode } from "./markets";
 import type { SkuState } from "./sku";
+import type { TemplateConfig } from "./template";
 
 export interface MarketSettings {
-  /** 1 현지통화당 원화. 값의 출처와 기준일을 함께 남긴다 */
-  fxKrwPerLocal: number | null;
-  fxSource: string;
-  fxDate: string;
-  taxRatePct: number | null;
-  shopeeFeeRatePct: number | null;
-  paymentFeeRatePct: number | null;
-  payoutFeeRatePct: number | null;
-  fxFeeRatePct: number | null;
-  /** 국제 물류비 = 기본료 + 무게(g) × g당 요금 */
-  intlBaseKrw: number | null;
-  intlPerGramKrw: number | null;
-  /** 국내 배송·포장비(원) */
-  domesticPackKrw: number | null;
   excludedBrands: string[];
 }
 
@@ -33,6 +20,8 @@ export interface Settings {
   perMarket: Record<MarketCode, MarketSettings>;
   minMarginPct: number;
   minSold: number;
+  /** 사용자가 올린 마진차트 파일에서 읽은 수수료·환율·배송비 */
+  template: TemplateConfig | null;
   sites: PurchaseSite[];
   /** 카테고리 이름 → 영문 2자리 코드 */
   categories: { name: string; code: string }[];
@@ -103,4 +92,6 @@ export interface EvaluatedRow {
   marginKrw: number | null;
   marginRatePct: number | null;
   intlShippingKrw: number | null;
+  /** 시트 M·N·O 열과 같은 값 */
+  sheetPurchase: { m: number; n: number | null; final: number } | null;
 }

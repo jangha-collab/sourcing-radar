@@ -1,70 +1,59 @@
-import { calcMargin, effectivePurchasePrice, judge } from "./margin";
-import { isExcludedBrand } from "./markets";
-import type { EvaluatedRow, MarketSettings, OptionRow, Product, RowStatus, Settings } from "./types";
+import { judge } from "./margin";
+import { isExcludedBrand, type MarketCode } from "./markets";
+import { computeSheetMargin, layoutOf, toSheetPurchase } from "./template";
+import type { EvaluatedRow, OptionRow, Product, RowStatus, Settings } from "./types";
 
-export function intlShipping(m: MarketSettings, weightG: number | null): number | null {
-  if (weightG === null || m.intlBaseKrw === null || m.intlPerGramKrw === null) return null;
-  return Math.round(m.intlBaseKrw + m.intlPerGramKrw * weightG);
-}
-
-/** 상품의 옵션 행 하나를 판정한다. 제외 브랜드 → sold 미달 → 마진 순으로 본다. */
-export function evaluateRow(settings: Settings, m: MarketSettings, product: Product, option: OptionRow): EvaluatedRow {
-  const base = {
+/**
+ * 상품의 옵션 행 하나를 판정한다. 제외 브랜드 → sold 미달 → 마진 순으로 본다.
+ * 마진은 마진차트 시트와 같은 공식이다(마진율 = 마진 ÷ (노출 판매가 × 환율), 구매 부가세 환급 ÷1.1 반영).
+ */
+export function evaluateRow(settings: Settings, market: MarketCode, product: Product, option: OptionRow): EvaluatedRow {
+  const base: EvaluatedRow = {
     product,
     option,
-    effectivePurchaseKrw: null as number | null,
-    revenueKrw: null as number | null,
-    marginKrw: null as number | null,
-    marginRatePct: null as number | null,
-    intlShippingKrw: null as number | null,
+    status: "needs-check",
+    reason: "",
+    effectivePurchaseKrw: null,
+    revenueKrw: null,
+    marginKrw: null,
+    marginRatePct: null,
+    intlShippingKrw: null,
+    sheetPurchase: null,
   };
   const out = (status: RowStatus, reason: string, extra: Partial<EvaluatedRow> = {}): EvaluatedRow => ({ ...base, status, reason, ...extra });
 
-  const ex = isExcludedBrand(product.brand, m.excludedBrands);
+  const ex = isExcludedBrand(product.brand, settings.perMarket[market].excludedBrands);
   if (ex.excluded) return out("excluded-brand", `제외 브랜드(${ex.matched})`);
 
   if (product.sold !== null && product.sold < settings.minSold) {
     return out("excluded-sold", `sold ${product.sold}개 < 기준 ${settings.minSold}개`);
   }
 
-  const purchase = effectivePurchasePrice({
-    basePriceKrw: option.basePriceKrw,
-    discountRatePct: option.discountPct ?? 0,
-    discountKrw: option.discountKrw ?? 0,
-    shippingKrw: option.shippingKrw ?? 0,
+  const purchase = toSheetPurchase(option);
+  const fees = settings.template?.countries[market];
+  const result = computeSheetMargin(layoutOf(market), fees, {
+    weightG: product.weightG,
+    finalPurchaseKrw: purchase?.final ?? null,
+    priceLocal: option.priceLocal,
   });
-  const intl = intlShipping(m, product.weightG);
-  const result = calcMargin({
-    salePriceLocal: option.priceLocal,
-    fxKrwPerLocal: m.fxKrwPerLocal,
-    taxRatePct: m.taxRatePct,
-    shopeeFeeRatePct: m.shopeeFeeRatePct,
-    paymentFeeRatePct: m.paymentFeeRatePct,
-    payoutFeeRatePct: m.payoutFeeRatePct,
-    fxFeeRatePct: m.fxFeeRatePct,
-    purchasePriceKrw: purchase,
-    domesticShippingKrw: m.domesticPackKrw,
-    intlShippingKrw: intl,
-  });
-  const verdict = judge(result, settings.minMarginPct);
+  const common = { effectivePurchaseKrw: purchase ? Math.round(purchase.final) : null, sheetPurchase: purchase };
   if (result.status === "unknown") {
-    return out("needs-check", `계산 불가: ${result.missing.join(", ")} 확인 필요`, { effectivePurchaseKrw: purchase, intlShippingKrw: intl });
+    return out("needs-check", `계산 불가: ${result.missing.join(", ")} 확인 필요`, common);
   }
-  const reason =
-    verdict === "pass"
-      ? `마진율 ${result.marginRatePct.toFixed(1)}% ≥ ${settings.minMarginPct}%`
-      : `마진율 ${result.marginRatePct.toFixed(1)}% < ${settings.minMarginPct}%`;
+  const ratePct = result.rate * 100;
+  const verdict = judge(ratePct, settings.minMarginPct);
+  const reason = verdict === "pass" ? `마진율 ${ratePct.toFixed(1)}% ≥ ${settings.minMarginPct}%` : `마진율 ${ratePct.toFixed(1)}% < ${settings.minMarginPct}%`;
   return out(verdict === "pass" ? "pass" : "fail", reason, {
-    effectivePurchaseKrw: purchase,
+    ...common,
     revenueKrw: result.revenueKrw,
     marginKrw: result.marginKrw,
-    marginRatePct: result.marginRatePct,
-    intlShippingKrw: intl,
+    marginRatePct: ratePct,
+    intlShippingKrw: fees ? Math.round(result.shippingLocal * fees.fxKrwPerLocal) : null,
   });
 }
 
-export function evaluateAll(settings: Settings, m: MarketSettings, products: Product[]): EvaluatedRow[] {
-  return products.flatMap((p) => (p.options.length ? p.options : []).map((o) => evaluateRow(settings, m, p, o)));
+export function evaluateAll(settings: Settings, market: MarketCode, products: Product[]): EvaluatedRow[] {
+  return products.flatMap((p) => p.options.map((o) => evaluateRow(settings, market, p, o)));
 }
 
 /** SKU를 줄 수 있는 상품: 아직 SKU가 없고, 통과한 옵션이 하나 이상 있는 상품 */
