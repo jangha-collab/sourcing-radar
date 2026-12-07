@@ -9,6 +9,7 @@ import type { EvaluatedRow, OptionRow, Product, RowStatus, Settings, Workspace }
 import { useLocalState } from "@/lib/useLocalState";
 import { formatWeight, validateProduct } from "@/lib/validate";
 import { weightPromptFor } from "@/lib/weightPrompt";
+import type { LookupResult, PriceCandidate } from "@/lib/priceSources/types";
 
 const STATUS_LABEL: Record<RowStatus, string> = {
   pass: "통과",
@@ -34,6 +35,9 @@ export default function WorkPage() {
   const [msg, setMsg] = useState("");
   const [incOptions, setIncOptions] = useState(true);
   const [incImages, setIncImages] = useState(false);
+  /** 상품 id → 최저가 조회 결과(화면에만 두고 저장하지 않는다) */
+  const [lookups, setLookups] = useState<Record<string, LookupResult>>({});
+  const [looking, setLooking] = useState<string | null>(null);
 
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
@@ -78,6 +82,35 @@ export default function WorkPage() {
     URL.revokeObjectURL(url);
   }
 
+  async function lookupPrices(targets: Product[]) {
+    const withQuery = targets.map((p) => ({ p, q: (p.nameKo || p.nameEn).trim() })).filter((x) => x.q);
+    if (!withQuery.length) return setMsg("조회할 한글 상품명이 비어 있습니다. 한글 상품명을 입력하세요.");
+    setLooking(withQuery.length === 1 ? withQuery[0].p.id : "all");
+    setMsg("");
+    try {
+      for (let i = 0; i < withQuery.length; i += 30) {
+        const chunk = withQuery.slice(i, i + 30);
+        const res = await fetch("/api/lowest-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ queries: chunk.map((x) => x.q) }) });
+        const data = (await res.json().catch(() => ({}))) as { results?: LookupResult[]; error?: string };
+        if (!res.ok || !data.results) return setMsg(`최저가 조회 실패: ${data.error ?? res.status}`);
+        setLookups((cur) => ({ ...cur, ...Object.fromEntries(chunk.map((x, k) => [x.p.id, data.results![k]])) }));
+      }
+      setMsg(`${withQuery.length}개 상품을 조회했습니다. 후보를 확인하고 '적용'을 눌러야 값이 들어갑니다.`);
+    } catch {
+      setMsg("최저가 조회 중 네트워크 오류가 발생했습니다.");
+    } finally {
+      setLooking(null);
+    }
+  }
+
+  /** 후보를 해당 상품의 모든 옵션 중 비어 있는 구매가 칸(없으면 첫 옵션)에 적용 */
+  function applyCandidate(p: Product, c: PriceCandidate) {
+    const patch: Partial<OptionRow> = { siteName: c.mall, siteUrl: c.url, basePriceKrw: c.priceKrw, checkedAt: c.checkedAt.slice(0, 16).replace("T", " ") };
+    const target = p.options.find((o) => o.basePriceKrw === null) ?? p.options[0];
+    patchOption(p.id, target.id, patch);
+    setMsg(`'${c.mall}' ${c.priceKrw.toLocaleString()}원을 옵션 '${target.nameEn || "(이름 없음)"}'에 적용했습니다. 같은 상품인지(용량·구성)를 확인하세요.`);
+  }
+
   const copyWeightPrompt = async () => {
     const names = ws.products.filter((p) => p.weightG === null).map((p) => p.nameEn || p.nameKo).filter(Boolean);
     if (!names.length) return setMsg("무게가 비어 있는 상품이 없습니다.");
@@ -111,6 +144,7 @@ export default function WorkPage() {
         <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Top Sales", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Top Sales 상품</button>
         <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Latest", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Latest 상품</button>
         <button onClick={copyWeightPrompt}>무게 추정 프롬프트 복사</button>
+        <button onClick={() => lookupPrices(ws.products)} disabled={looking !== null || ws.products.length === 0}>{looking === "all" ? "조회 중…" : "전체 최저가 조회(네이버)"}</button>
       </div>
 
       {ws.products.map((p) => {
@@ -176,7 +210,33 @@ export default function WorkPage() {
                 </tbody>
               </table>
             </div>
-            <button style={{ marginTop: 8 }} onClick={() => patchProduct(p.id, { options: [...p.options, { ...newOption(), siteName: p.options.at(-1)?.siteName ?? "" }] })}>+ 옵션 행</button>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button onClick={() => patchProduct(p.id, { options: [...p.options, { ...newOption(), siteName: p.options.at(-1)?.siteName ?? "" }] })}>+ 옵션 행</button>
+              <button onClick={() => lookupPrices([p])} disabled={looking !== null}>{looking === p.id ? "조회 중…" : "최저가 조회(네이버)"}</button>
+            </div>
+            {lookups[p.id] && (
+              <div style={{ marginTop: 8 }}>
+                <p className="muted">검색어 &quot;{lookups[p.id].query}&quot; · 네이버 쇼핑 · 가격 낮은 순(중고·렌탈·해외직구 제외)</p>
+                {lookups[p.id].error && <p className="bad">{lookups[p.id].error}</p>}
+                {!lookups[p.id].error && lookups[p.id].candidates.length === 0 && <p className="muted">후보가 없습니다. 상품명을 더 구체적으로 적어 보세요.</p>}
+                {lookups[p.id].candidates.length > 0 && (
+                  <div className="tablewrap"><table>
+                    <thead><tr><th>판매처</th><th>상품명</th><th>가격(원)</th><th>일치도</th><th /></tr></thead>
+                    <tbody>
+                      {lookups[p.id].candidates.map((c, k) => (
+                        <tr key={k}>
+                          <td>{c.mall}</td>
+                          <td><a href={c.url} target="_blank" rel="noreferrer">{c.title}</a></td>
+                          <td>{c.priceKrw.toLocaleString()}</td>
+                          <td className={c.similarity < 0.6 ? "bad" : ""}>{Math.round(c.similarity * 100)}%{c.similarity < 0.6 ? " · 확인 필요" : ""}</td>
+                          <td><button onClick={() => applyCandidate(p, c)}>적용</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>
+                )}
+              </div>
+            )}
           </div>
         );
       })}
