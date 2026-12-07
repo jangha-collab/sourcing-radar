@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
-import { defaultSettings, newId } from "@/lib/defaults";
+import { DEFAULT_LATEST, defaultSettings, newId } from "@/lib/defaults";
 import { isValidCategoryCode } from "@/lib/sku";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
 import { TEMPLATE_COUNTRIES } from "@/lib/template";
@@ -37,10 +37,22 @@ export default function SettingsPage() {
             <NumInput value={s.minMarginPct} onChange={(v) => setS({ ...s, minMarginPct: v ?? 0 })} min={0} />
           </div>
         </Field>
-        <Field label="최소 sold 수" hint="정수. 이 수치 미만 상품은 건너뜁니다">
+        <Field label="Top Sales 최소 sold 수" hint="정수. 이 수치 미만 상품은 건너뜁니다">
           <NumInput value={s.minSold} step={1} min={0} onChange={(v) => setS({ ...s, minSold: Math.max(0, Math.round(v ?? 0)) })} />
         </Field>
       </div>
+
+      <h2>신규(Latest) 인기상품 기준</h2>
+      <p className="muted">신규 상품은 등록 기간이 짧아 총 sold가 적으므로 하루당 판매량으로 봅니다. 아래는 임시 기본값이니 실제 사례를 보고 바꾸세요. 등록일이나 sold가 비어 있으면 &quot;확인 필요&quot;가 됩니다.</p>
+      <div className="grid">
+        <Field label="신규로 보는 기간(등록 후 일수)" hint="이 일수를 넘긴 Latest 상품은 제외">
+          <NumInput value={s.latest.maxAgeDays} step={1} min={1} onChange={(v) => setS({ ...s, latest: { ...s.latest, maxAgeDays: Math.max(1, Math.round(v ?? DEFAULT_LATEST.maxAgeDays)) } })} />
+        </Field>
+        <Field label="하루 평균 sold 최소값" hint="총 sold ÷ 등록 후 경과일. 예: 0.5 → 30일에 약 15개">
+          <NumInput value={s.latest.minSoldPerDay} step={0.1} min={0} onChange={(v) => setS({ ...s, latest: { ...s.latest, minSoldPerDay: Math.max(0, v ?? 0) } })} />
+        </Field>
+      </div>
+      <div className="row"><button onClick={() => setS({ ...s, latest: { ...DEFAULT_LATEST } })}>신규 기준 기본값으로 되돌리기</button></div>
 
       <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
       <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>

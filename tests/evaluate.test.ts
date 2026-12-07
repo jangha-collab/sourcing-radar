@@ -159,3 +159,36 @@ describe("샘플 20개 상품(옵션 포함) 검수", () => {
     expect(back.warnings.some((w) => w.startsWith("MY"))).toBe(true);
   });
 });
+
+describe("Latest(신규 인기) 기준", () => {
+  const now = new Date("2026-12-07T00:00:00Z");
+  const latest = (over: Partial<Product> = {}) => prod({ mode: "Latest", sold: 20, listedAt: "2026-11-27", ...over }); // 10일, 하루 2개
+  it("기본값 통과: 10일 경과 하루 2개 ≥ 0.5", () => {
+    expect(evaluateRow(settings, "TW", latest(), opt(), now).status).toBe("pass");
+  });
+  it("Top Sales의 총 sold 기준(30)은 Latest에 적용되지 않는다", () => {
+    expect(evaluateRow(settings, "TW", latest({ sold: 10 }), opt(), now).status).toBe("pass"); // 하루 1개
+    expect(evaluateRow(settings, "TW", prod({ sold: 10 }), opt(), now).status).toBe("excluded-sold");
+  });
+  it("하루 판매량 미달은 제외", () => {
+    const r = evaluateRow(settings, "TW", latest({ sold: 3 }), opt(), now);
+    expect(r.status).toBe("excluded-sold");
+    expect(r.reason).toContain("하루 0.30개");
+  });
+  it("신규 기간 초과는 제외", () => {
+    const r = evaluateRow(settings, "TW", latest({ listedAt: "2026-10-01" }), opt(), now);
+    expect(r.status).toBe("excluded-sold");
+    expect(r.reason).toContain("신규 기준 30일");
+  });
+  it("등록일·sold가 없으면 확인 필요", () => {
+    expect(evaluateRow(settings, "TW", latest({ listedAt: "" }), opt(), now).status).toBe("needs-check");
+    expect(evaluateRow(settings, "TW", latest({ sold: null }), opt(), now).status).toBe("needs-check");
+  });
+  it("기준값을 바꾸면 결과가 바뀐다", () => {
+    const strict = { ...settings, latest: { maxAgeDays: 5, minSoldPerDay: 5 } };
+    expect(evaluateRow(strict, "TW", latest(), opt(), now).status).toBe("excluded-sold");
+  });
+  it("오늘 등록(경과 0일)도 1일로 계산한다", () => {
+    expect(evaluateRow(settings, "TW", latest({ sold: 1, listedAt: "2026-12-07" }), opt(), now).status).toBe("pass");
+  });
+});

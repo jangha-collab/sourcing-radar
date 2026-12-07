@@ -37,12 +37,14 @@ export default function WorkPage() {
   const [incImages, setIncImages] = useState(false);
   /** 상품 id → 최저가 조회 결과(화면에만 두고 저장하지 않는다) */
   const [lookups, setLookups] = useState<Record<string, LookupResult>>({});
+  const [view, setView] = useState<"all" | Product["mode"]>("all");
   const [looking, setLooking] = useState<string | null>(null);
 
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
   const rows = useMemo(() => evaluateAll(settings, ws.market, ws.products), [settings, ws.market, ws.products]);
-  const counts = rows.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] ?? 0) + 1), a), {});
+  const shown = useMemo(() => (view === "all" ? rows : rows.filter((r) => r.product.mode === view)), [rows, view]);
+  const counts = shown.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] ?? 0) + 1), a), {});
 
   const patchProduct = (id: string, patch: Partial<Product>) => updateWs((w) => ({ ...w, products: w.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
   const patchOption = (pid: string, oid: string, patch: Partial<OptionRow>) =>
@@ -71,13 +73,13 @@ export default function WorkPage() {
     const res = await fetch("/api/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rows, options: { includeOptions: incOptions, includeImages: incImages, marketName: market.name, currency: market.currencyLabel, market: ws.market, categoryNames: Object.fromEntries(settings.categories.map((c) => [c.code, c.name])), template: settings.template } }),
+      body: JSON.stringify({ rows: shown, options: { includeOptions: incOptions, includeImages: incImages, marketName: market.name, currency: market.currencyLabel, market: ws.market, categoryNames: Object.fromEntries(settings.categories.map((c) => [c.code, c.name])), template: settings.template } }),
     });
     if (!res.ok) return setMsg(`내보내기 실패: ${(await res.json().catch(() => ({}))).error ?? res.status}`);
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `sourcing_${ws.market}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = `sourcing_${ws.market}${view === "all" ? "" : "_" + view.replace(" ", "")}_${new Date().toISOString().slice(0, 10)}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -246,16 +248,27 @@ export default function WorkPage() {
         최소 마진율 {settings.minMarginPct}% · 최소 sold {settings.minSold}개 · 적용 환율 {fees?.fxKrwPerLocal ?? "미설정"}
         {settings.template ? ` (${settings.template.importedAt.slice(0, 10)} 가져옴)` : " · 설정에서 마진차트 파일을 가져오세요"}
       </p>
+      <div className="row">
+        <label>보기·내보내기 대상{" "}
+          <select value={view} onChange={(e) => setView(e.target.value as typeof view)}>
+            <option value="all">전체</option>
+            <option value="Top Sales">Top Sales만</option>
+            <option value="Latest">Latest(신규 인기)만</option>
+          </select>
+        </label>
+      </div>
+      <p className="muted">Top Sales: 총 sold ≥ {settings.minSold}개 · Latest: 등록 {settings.latest.maxAgeDays}일 이내이고 하루 평균 sold ≥ {settings.latest.minSoldPerDay}개 (설정에서 변경)</p>
       <p>
         {(Object.keys(STATUS_LABEL) as RowStatus[]).map((s) => <span key={s} style={{ marginRight: 12 }} className={`s-${s}`}>{STATUS_LABEL[s]} {counts[s] ?? 0}</span>)}
       </p>
       <div className="tablewrap">
         <table>
-          <thead><tr><th>SKU</th><th>상품</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
+          <thead><tr><th>SKU</th><th>구분</th><th>상품</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
           <tbody>
-            {rows.map((r: EvaluatedRow) => (
+            {shown.map((r: EvaluatedRow) => (
               <tr key={r.option.id}>
                 <td>{r.product.sku || "-"}</td>
+                <td>{r.product.mode}</td>
                 <td>{r.product.nameKo || r.product.nameEn || "(이름 없음)"}</td>
                 <td>{r.option.nameEn}</td>
                 <td className={`s-${r.status}`}>{STATUS_LABEL[r.status]}</td>
@@ -275,7 +288,7 @@ export default function WorkPage() {
         <button className="primary" onClick={assignSkus} disabled={skuCandidates(rows).length === 0}>통과 상품에 SKU 부여 ({skuCandidates(rows).length})</button>
         <label><input type="checkbox" checked={incOptions} onChange={(e) => setIncOptions(e.target.checked)} /> 옵션 행 포함</label>
         <label><input type="checkbox" checked={incImages} onChange={(e) => setIncImages(e.target.checked)} /> 이미지 URL 포함</label>
-        <button onClick={download} disabled={rows.length === 0}>마진차트 Excel 다운로드</button>
+        <button onClick={download} disabled={shown.length === 0}>마진차트 Excel 다운로드{view === "all" ? "" : ` (${view}만)`}</button>
       </div>
       {msg && <p role="status">{msg}</p>}
       <p className="muted">SKU는 한 번 부여하면 바뀌지 않습니다. 브랜드 코드가 다른 브랜드와 겹치면 안내가 나오며, 그 상품은 건너뜁니다.</p>

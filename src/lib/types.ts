@@ -15,11 +15,22 @@ export interface PurchaseSite {
   defaultDiscountPct: number;
 }
 
+/** 신규(Latest) 상품의 인기 판단 기준. 등록 후 일정 기간 안에서 하루당 판매량으로 본다 */
+export interface LatestCriteria {
+  /** 등록 후 이 일수 이내만 신규로 본다 */
+  maxAgeDays: number;
+  /** 하루 평균 sold(총 sold ÷ 등록 후 경과일) 최소값 */
+  minSoldPerDay: number;
+}
+
 export interface Settings {
   markets: MarketCode[];
   perMarket: Record<MarketCode, MarketSettings>;
   minMarginPct: number;
+  /** Top Sales 상품의 최소 총 sold */
   minSold: number;
+  /** Latest(신규) 상품 기준. 임시 기본값이며 설정에서 바꾼다 */
+  latest: LatestCriteria;
   /** 사용자가 올린 마진차트 파일에서 읽은 수수료·환율·배송비 */
   template: TemplateConfig | null;
   sites: PurchaseSite[];

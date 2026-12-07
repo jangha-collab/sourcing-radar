@@ -6,11 +6,15 @@ export const emptyMarketSettings = (code: MarketCode): MarketSettings => ({
   excludedBrands: [...DEFAULT_EXCLUDED_BRANDS[code]],
 });
 
+/** 임시 기본값: 등록 30일 이내, 하루 0.5개 이상(30일 약 15개). 실제 사례를 보고 조정한다 */
+export const DEFAULT_LATEST = { maxAgeDays: 30, minSoldPerDay: 0.5 };
+
 export const defaultSettings = (): Settings => ({
   markets: ["TW", "MY", "SG", "PH"],
   perMarket: Object.fromEntries(MARKET_CODES.map((c) => [c, emptyMarketSettings(c)])) as Settings["perMarket"],
   minMarginPct: 20,
   minSold: 30,
+  latest: { ...DEFAULT_LATEST },
   template: null,
   sites: [
     { id: "enuri", name: "에누리", enabled: true, priority: 1, defaultDiscountPct: 0 },
