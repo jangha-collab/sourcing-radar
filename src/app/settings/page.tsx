@@ -1,0 +1,165 @@
+"use client";
+import { useState } from "react";
+import { Field, NumInput, TextInput } from "@/components/fields";
+import { DEFAULT_LATEST, defaultSettings, newId } from "@/lib/defaults";
+import { isValidCategoryCode } from "@/lib/sku";
+import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
+import { TEMPLATE_COUNTRIES } from "@/lib/template";
+import type { MarketSettings, Settings } from "@/lib/types";
+import { useLocalState } from "@/lib/useLocalState";
+
+const mergeSettings = (saved: unknown, fresh: Settings): Settings => ({ ...fresh, ...(saved as Partial<Settings>), perMarket: { ...fresh.perMarket, ...((saved as Settings).perMarket ?? {}) } });
+
+export default function SettingsPage() {
+  const [s, setS, update] = useLocalState<Settings>("radar.settings", defaultSettings, mergeSettings);
+  const [mk, setMk] = useState<MarketCode>("TW");
+  const m = s.perMarket[mk];
+  const setM = (patch: Partial<MarketSettings>) => update((v) => ({ ...v, perMarket: { ...v.perMarket, [mk]: { ...v.perMarket[mk], ...patch } } }));
+  const [brandDraft, setBrandDraft] = useState("");
+  const [importMsg, setImportMsg] = useState("");
+  const [catDraft, setCatDraft] = useState({ name: "", code: "" });
+
+  const dupCodes = s.categories.filter((c, i) => s.categories.findIndex((x) => x.code === c.code) !== i).map((c) => c.code);
+
+  return (
+    <main>
+      <h1>설정</h1>
+      <p className="muted">환율·수수료·배송비는 코드에 고정하지 않고 가져온 파일의 값을 씁니다. 값이 없으면 0이 아니라 &quot;계산 불가&quot;로 처리됩니다. 이 설정은 이 브라우저에 저장됩니다.</p>
+
+      <h2>기준값</h2>
+      <div className="grid">
+        <Field label="최소 마진율(%)" hint="5% 단위 선택 또는 직접 입력">
+          <div className="row">
+            <select value={[5, 10, 15, 20, 25, 30].includes(s.minMarginPct) ? s.minMarginPct : ""} onChange={(e) => e.target.value && setS({ ...s, minMarginPct: Number(e.target.value) })}>
+              <option value="">직접 입력</option>
+              {[5, 10, 15, 20, 25, 30].map((n) => <option key={n} value={n}>{n}% 이상</option>)}
+            </select>
+            <NumInput value={s.minMarginPct} onChange={(v) => setS({ ...s, minMarginPct: v ?? 0 })} min={0} />
+          </div>
+        </Field>
+        <Field label="Top Sales 최소 sold 수" hint="정수. 이 수치 미만 상품은 건너뜁니다">
+          <NumInput value={s.minSold} step={1} min={0} onChange={(v) => setS({ ...s, minSold: Math.max(0, Math.round(v ?? 0)) })} />
+        </Field>
+      </div>
+
+      <h2>신규(Latest) 인기상품 기준</h2>
+      <p className="muted">신규 상품은 등록 기간이 짧아 총 sold가 적으므로 하루당 판매량으로 봅니다. 아래는 임시 기본값이니 실제 사례를 보고 바꾸세요. 등록일이나 sold가 비어 있으면 &quot;확인 필요&quot;가 됩니다.</p>
+      <div className="grid">
+        <Field label="신규로 보는 기간(등록 후 일수)" hint="이 일수를 넘긴 Latest 상품은 제외">
+          <NumInput value={s.latest.maxAgeDays} step={1} min={1} onChange={(v) => setS({ ...s, latest: { ...s.latest, maxAgeDays: Math.max(1, Math.round(v ?? DEFAULT_LATEST.maxAgeDays)) } })} />
+        </Field>
+        <Field label="하루 평균 sold 최소값" hint="총 sold ÷ 등록 후 경과일. 예: 0.5 → 30일에 약 15개">
+          <NumInput value={s.latest.minSoldPerDay} step={0.1} min={0} onChange={(v) => setS({ ...s, latest: { ...s.latest, minSoldPerDay: Math.max(0, v ?? 0) } })} />
+        </Field>
+      </div>
+      <div className="row"><button onClick={() => setS({ ...s, latest: { ...DEFAULT_LATEST } })}>신규 기준 기본값으로 되돌리기</button></div>
+
+      <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
+      <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>
+      <div className="card">
+        <input type="file" accept=".xlsx" onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setImportMsg("읽는 중…");
+          const body = new FormData();
+          body.append("file", file);
+          const res = await fetch("/api/import-template", { method: "POST", body });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.config) return setImportMsg(`가져오기 실패: ${data.error ?? res.status}`);
+          update((v) => ({ ...v, template: data.config }));
+          setImportMsg(`가져왔습니다.${data.warnings?.length ? " " + data.warnings.join(" / ") : ""}`);
+        }} />
+        {importMsg && <p role="status">{importMsg}</p>}
+        {s.template ? (
+          <>
+            <p className="muted">출처: {s.template.source} · 가져온 날짜: {s.template.importedAt.slice(0, 10)}</p>
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>국가</th><th>GST</th><th>적용 환율</th><th>PG 수수료율</th><th>총 수수료율</th><th>배송비 구간 수</th></tr></thead>
+                <tbody>
+                  {TEMPLATE_COUNTRIES.map((c) => {
+                    const f = s.template!.countries[c];
+                    return f ? (
+                      <tr key={c}><td>{c}</td><td>{(f.gst * 100).toFixed(2)}%</td><td>{f.fxKrwPerLocal}</td><td>{(f.pg * 100).toFixed(2)}%</td><td>{(f.feeTotal * 100).toFixed(2)}%</td><td>{f.shipping.length}</td></tr>
+                    ) : (
+                      <tr key={c}><td>{c}</td><td colSpan={5} className="muted">값 없음</td></tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="bad">아직 가져온 값이 없습니다. 값이 없으면 모든 상품이 &quot;확인 필요&quot;로 나옵니다.</p>
+        )}
+        <button className="danger" disabled={!s.template} onClick={() => update((v) => ({ ...v, template: null }))}>가져온 값 지우기</button>
+      </div>
+
+      <h2>시장별 설정</h2>
+      <div className="row">
+        {MARKET_CODES.map((c) => (
+          <button key={c} className={c === mk ? "primary" : ""} onClick={() => setMk(c)}>{MARKETS[c].name} ({MARKETS[c].currencyLabel})</button>
+        ))}
+      </div>
+      <div className="card">
+        <p className="muted">통화는 시장과 자동 연결됩니다: {MARKETS[mk].currencyLabel}. 현지어(2차): {MARKETS[mk].localLanguage}.</p>
+        <h2>제외 브랜드 ({MARKETS[mk].name})</h2>
+        <p className="muted">이 브랜드의 상품은 분석에서 건너뛰고 제외 사유를 기록합니다. 대소문자·공백·기호는 무시합니다.</p>
+        <div className="row">
+          {m.excludedBrands.map((b, i) => (
+            <span key={b + i} className="row" style={{ border: "1px solid var(--line)", borderRadius: 14, padding: "2px 10px" }}>
+              {b}
+              <button className="danger" style={{ border: 0, padding: 0 }} aria-label={`${b} 삭제`} onClick={() => setM({ excludedBrands: m.excludedBrands.filter((_, j) => j !== i) })}>×</button>
+            </span>
+          ))}
+        </div>
+        <div className="row" style={{ marginTop: 8 }}>
+          <TextInput value={brandDraft} onChange={setBrandDraft} placeholder="브랜드 추가" />
+          <button onClick={() => { const v = brandDraft.trim(); if (v && !m.excludedBrands.includes(v)) setM({ excludedBrands: [...m.excludedBrands, v] }); setBrandDraft(""); }}>추가</button>
+        </div>
+      </div>
+
+      <h2>구매처 (비교 사이트)</h2>
+      <p className="muted">우선순위가 작은 사이트부터 확인합니다. 쿠팡은 보류 중이라 기본 비활성입니다.</p>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th>사용</th><th>우선순위</th><th>이름</th><th>기본 할인율(%)</th><th /></tr></thead>
+          <tbody>
+            {[...s.sites].sort((a, b) => a.priority - b.priority).map((site) => (
+              <tr key={site.id}>
+                <td><input type="checkbox" checked={site.enabled} onChange={(e) => update((v) => ({ ...v, sites: v.sites.map((x) => (x.id === site.id ? { ...x, enabled: e.target.checked } : x)) }))} /></td>
+                <td><NumInput value={site.priority} step={1} onChange={(p) => update((v) => ({ ...v, sites: v.sites.map((x) => (x.id === site.id ? { ...x, priority: p ?? 99 } : x)) }))} /></td>
+                <td>{site.name}</td>
+                <td><NumInput value={site.defaultDiscountPct} onChange={(d) => update((v) => ({ ...v, sites: v.sites.map((x) => (x.id === site.id ? { ...x, defaultDiscountPct: d ?? 0 } : x)) }))} /></td>
+                <td><button className="danger" onClick={() => update((v) => ({ ...v, sites: v.sites.filter((x) => x.id !== site.id) }))}>삭제</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button style={{ marginTop: 8 }} onClick={() => { const name = prompt("추가할 사이트 이름"); if (name?.trim()) update((v) => ({ ...v, sites: [...v.sites, { id: newId(), name: name.trim(), enabled: true, priority: v.sites.length + 1, defaultDiscountPct: 0 }] })); }}>사이트 추가</button>
+
+      <h2>카테고리 코드</h2>
+      {dupCodes.length > 0 && <p className="bad">중복된 코드가 있습니다: {[...new Set(dupCodes)].join(", ")}</p>}
+      <div className="row">
+        {s.categories.map((c, i) => (
+          <span key={c.code + i} className="row" style={{ border: "1px solid var(--line)", borderRadius: 14, padding: "2px 10px" }}>
+            {c.name} = <b>{c.code}</b>
+            <button className="danger" style={{ border: 0, padding: 0 }} aria-label={`${c.name} 삭제`} onClick={() => update((v) => ({ ...v, categories: v.categories.filter((_, j) => j !== i) }))}>×</button>
+          </span>
+        ))}
+      </div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <TextInput value={catDraft.name} onChange={(name) => setCatDraft({ ...catDraft, name })} placeholder="카테고리 이름" />
+        <TextInput value={catDraft.code} onChange={(code) => setCatDraft({ ...catDraft, code: code.toUpperCase() })} placeholder="영문 2자리" />
+        <button onClick={() => {
+          if (!isValidCategoryCode(catDraft.code)) return alert("코드는 영문 대문자 2자리여야 합니다.");
+          if (s.categories.some((c) => c.code === catDraft.code)) return alert(`코드 ${catDraft.code}는 이미 사용 중입니다.`);
+          update((v) => ({ ...v, categories: [...v.categories, { name: catDraft.name.trim() || catDraft.code, code: catDraft.code }] }));
+          setCatDraft({ name: "", code: "" });
+        }}>추가</button>
+      </div>
+    </main>
+  );
+}
