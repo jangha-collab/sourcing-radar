@@ -1,9 +1,11 @@
+import { SAMPLE_PROHIBITED_KEYWORDS } from "./prohibited";
 import { DEFAULT_EXCLUDED_BRANDS, MARKET_CODES, type MarketCode } from "./markets";
 import { emptySkuState } from "./sku";
 import type { MarketSettings, Settings, Workspace } from "./types";
 
 export const emptyMarketSettings = (code: MarketCode): MarketSettings => ({
   excludedBrands: [...DEFAULT_EXCLUDED_BRANDS[code]],
+  prohibitedKeywords: [...SAMPLE_PROHIBITED_KEYWORDS],
 });
 
 /** 임시 기본값: 등록 30일 이내, 하루 0.5개 이상(30일 약 15개). 실제 사례를 보고 조정한다 */
@@ -13,6 +15,7 @@ export const defaultSettings = (): Settings => ({
   markets: ["TW", "MY", "SG", "PH"],
   perMarket: Object.fromEntries(MARKET_CODES.map((c) => [c, emptyMarketSettings(c)])) as Settings["perMarket"],
   minMarginPct: 20,
+  targetMarginPct: 30,
   minSold: 30,
   latest: { ...DEFAULT_LATEST },
   template: null,
@@ -42,3 +45,11 @@ export const defaultWorkspace = (): Workspace => ({
 });
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
+
+/** 저장된 설정에 새로 생긴 항목이 없어도 기본값으로 채워 읽는다(시장별 항목까지) */
+export function mergeSettings(saved: unknown, fresh: Settings): Settings {
+  const s = (saved ?? {}) as Partial<Settings>;
+  const perMarket = { ...fresh.perMarket };
+  for (const c of MARKET_CODES) perMarket[c] = { ...fresh.perMarket[c], ...(s.perMarket?.[c] ?? {}) };
+  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) } };
+}

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
-import { defaultSettings, defaultWorkspace, newId } from "@/lib/defaults";
+import { defaultSettings, defaultWorkspace, mergeSettings, newId } from "@/lib/defaults";
 import { evaluateAll, skuCandidates } from "@/lib/evaluate";
 import { MARKETS } from "@/lib/markets";
 import { allocateSku, registerBrand, resolveBrand } from "@/lib/sku";
@@ -10,6 +10,10 @@ import { useLocalState } from "@/lib/useLocalState";
 import { formatWeight, validateProduct } from "@/lib/validate";
 import { weightPromptFor } from "@/lib/weightPrompt";
 import type { LookupResult, PriceCandidate } from "@/lib/priceSources/types";
+import { suggestPrice } from "@/lib/pricing";
+import { checkProhibited } from "@/lib/prohibited";
+import { toSheetPurchase } from "@/lib/template";
+import type { TranslateResult } from "@/lib/translate";
 
 const STATUS_LABEL: Record<RowStatus, string> = {
   pass: "통과",
@@ -30,7 +34,7 @@ const newProduct = (mode: Product["mode"], rank: number, category: string): Prod
 const nowLocal = () => new Date().toLocaleString("sv-SE").slice(0, 16);
 
 export default function WorkPage() {
-  const [settings] = useLocalState<Settings>("radar.settings", defaultSettings, (saved, fresh) => ({ ...fresh, ...(saved as Partial<Settings>), perMarket: { ...fresh.perMarket, ...((saved as Settings).perMarket ?? {}) } }));
+  const [settings] = useLocalState<Settings>("radar.settings", defaultSettings, mergeSettings);
   const [ws, , updateWs] = useLocalState<Workspace>("radar.workspace", defaultWorkspace);
   const [msg, setMsg] = useState("");
   const [incOptions, setIncOptions] = useState(true);
@@ -39,6 +43,7 @@ export default function WorkPage() {
   const [lookups, setLookups] = useState<Record<string, LookupResult>>({});
   const [view, setView] = useState<"all" | Product["mode"]>("all");
   const [looking, setLooking] = useState<string | null>(null);
+  const [translating, setTranslating] = useState<string | null>(null);
 
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
@@ -105,6 +110,30 @@ export default function WorkPage() {
     }
   }
 
+  async function translate(targets: Product[]) {
+    const items = targets.filter((p) => p.nameKo.trim()).map((p) => ({ id: p.id, nameKo: p.nameKo, descriptionKo: p.descriptionKo ?? "", brand: p.brand }));
+    if (!items.length) return setMsg("번역할 한글 상품명이 비어 있습니다.");
+    setTranslating(items.length === 1 ? items[0].id : "all");
+    setMsg("");
+    try {
+      const done: TranslateResult[] = [];
+      let missing = 0;
+      for (let i = 0; i < items.length; i += 10) {
+        const res = await fetch("/api/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: items.slice(i, i + 10) }) });
+        const data = (await res.json().catch(() => ({}))) as { results?: TranslateResult[]; missing?: string[]; error?: string };
+        if (!res.ok || !data.results) return setMsg(`영문 번역 실패: ${data.error ?? res.status}`);
+        done.push(...data.results);
+        missing += data.missing?.length ?? 0;
+      }
+      updateWs((w) => ({ ...w, products: w.products.map((p) => { const r = done.find((x) => x.id === p.id); return r ? { ...p, nameEn: r.nameEn, descriptionEn: r.descriptionEn } : p; }) }));
+      setMsg(`${done.length}개 상품의 영문명·설명을 채웠습니다.${missing ? ` ${missing}개는 결과가 없어 비워 두었습니다.` : ""} 내용을 꼭 검토하세요(AI 초안).`);
+    } catch {
+      setMsg("영문 번역 중 네트워크 오류가 발생했습니다.");
+    } finally {
+      setTranslating(null);
+    }
+  }
+
   /** 후보를 해당 상품의 모든 옵션 중 비어 있는 구매가 칸(없으면 첫 옵션)에 적용 */
   function applyCandidate(p: Product, c: PriceCandidate) {
     const patch: Partial<OptionRow> = { siteName: c.mall, siteUrl: c.url, basePriceKrw: c.priceKrw, checkedAt: c.checkedAt.slice(0, 16).replace("T", " ") };
@@ -146,6 +175,7 @@ export default function WorkPage() {
         <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Top Sales", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Top Sales 상품</button>
         <button onClick={() => updateWs((w) => ({ ...w, products: [...w.products, newProduct("Latest", w.products.length + 1, settings.categories[0]?.code ?? "")] }))}>+ Latest 상품</button>
         <button onClick={copyWeightPrompt}>무게 추정 프롬프트 복사</button>
+        <button onClick={() => translate(ws.products)} disabled={translating !== null || ws.products.length === 0}>{translating === "all" ? "번역 중…" : "전체 영문 번역(AI)"}</button>
         <button onClick={() => lookupPrices(ws.products)} disabled={looking !== null || ws.products.length === 0}>{looking === "all" ? "조회 중…" : "전체 최저가 조회(네이버)"}</button>
       </div>
 
@@ -184,10 +214,23 @@ export default function WorkPage() {
             {issues.length > 0 && (
               <ul className="bad" style={{ fontSize: 13 }}>{issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
             )}
+            <div className="grid" style={{ marginTop: 8 }}>
+              <Field label="한글 상세설명(번역 입력용)"><textarea rows={3} value={p.descriptionKo ?? ""} onChange={(e) => patchProduct(p.id, { descriptionKo: e.target.value })} /></Field>
+              <Field label="영문 상세설명(AI 초안, 수정 가능)"><textarea rows={3} value={p.descriptionEn ?? ""} onChange={(e) => patchProduct(p.id, { descriptionEn: e.target.value })} /></Field>
+            </div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button onClick={() => translate([p])} disabled={translating !== null}>{translating === p.id ? "번역 중…" : "영문 번역(AI)"}</button>
+            </div>
+            {(() => {
+              const hits = checkProhibited({ "영문 상품명": p.nameEn, "한글 상품명": p.nameKo, "영문 설명": p.descriptionEn ?? "", "한글 설명": p.descriptionKo ?? "" }, settings.perMarket[ws.market].prohibitedKeywords);
+              return hits.length > 0 ? (
+                <p className="bad" style={{ fontSize: 13 }}>금지·제한 키워드 의심({market.name}): {hits.map((h) => `${h.keyword}(${h.field})`).join(", ")} — 쇼피 정책을 확인하세요.</p>
+              ) : null;
+            })()}
 
             <div className="tablewrap" style={{ marginTop: 8 }}>
               <table>
-                <thead><tr><th>옵션(영문)</th><th>옵션(현지어)</th><th>현지 판매가({market.currencyLabel})</th><th>구매처</th><th>구매처 URL</th><th>기본가(원)</th><th>할인율(%)</th><th>정액할인(원)</th><th>배송비(원)</th><th>확인 시각</th><th /></tr></thead>
+                <thead><tr><th>옵션(영문)</th><th>옵션(현지어)</th><th>현지 판매가({market.currencyLabel})</th><th>구매처</th><th>구매처 URL</th><th>기본가(원)</th><th>할인율(%)</th><th>정액할인(원)</th><th>배송비(원)</th><th>확인 시각</th><th>권장 판매가({market.currencyLabel})</th><th /></tr></thead>
                 <tbody>
                   {p.options.map((o) => (
                     <tr key={o.id}>
@@ -206,6 +249,15 @@ export default function WorkPage() {
                       <td><NumInput value={o.discountKrw} onChange={(v) => patchOption(p.id, o.id, { discountKrw: v })} /></td>
                       <td><NumInput value={o.shippingKrw} onChange={(v) => patchOption(p.id, o.id, { shippingKrw: v })} /></td>
                       <td><TextInput value={o.checkedAt} onChange={(v) => patchOption(p.id, o.id, { checkedAt: v })} /></td>
+                      <td>{(() => {
+                        const sp = toSheetPurchase(o);
+                        const r = suggestPrice(ws.market, fees, { weightG: p.weightG, finalPurchaseKrw: sp?.final ?? null, targetMarginPct: settings.targetMarginPct });
+                        return r.ok ? (
+                          <span className="row">{r.value.priceLocal.toLocaleString()} <button onClick={() => patchOption(p.id, o.id, { priceLocal: r.value.priceLocal })}>적용</button></span>
+                        ) : (
+                          <span className="muted" title={r.reason}>계산 불가</span>
+                        );
+                      })()}</td>
                       <td><button className="danger" disabled={p.options.length === 1} onClick={() => patchProduct(p.id, { options: p.options.filter((x) => x.id !== o.id) })}>×</button></td>
                     </tr>
                   ))}
@@ -245,7 +297,7 @@ export default function WorkPage() {
 
       <h2>3. 판정 결과</h2>
       <p className="muted">
-        최소 마진율 {settings.minMarginPct}% · 최소 sold {settings.minSold}개 · 적용 환율 {fees?.fxKrwPerLocal ?? "미설정"}
+        최소 마진율 {settings.minMarginPct}% · 목표 마진율(역산) {settings.targetMarginPct}% · 최소 sold {settings.minSold}개 · 적용 환율 {fees?.fxKrwPerLocal ?? "미설정"}
         {settings.template ? ` (${settings.template.importedAt.slice(0, 10)} 가져옴)` : " · 설정에서 마진차트 파일을 가져오세요"}
       </p>
       <div className="row">

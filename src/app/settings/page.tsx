@@ -1,14 +1,12 @@
 "use client";
 import { useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
-import { DEFAULT_LATEST, defaultSettings, newId } from "@/lib/defaults";
+import { DEFAULT_LATEST, defaultSettings, mergeSettings, newId } from "@/lib/defaults";
 import { isValidCategoryCode } from "@/lib/sku";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
 import { TEMPLATE_COUNTRIES } from "@/lib/template";
 import type { MarketSettings, Settings } from "@/lib/types";
 import { useLocalState } from "@/lib/useLocalState";
-
-const mergeSettings = (saved: unknown, fresh: Settings): Settings => ({ ...fresh, ...(saved as Partial<Settings>), perMarket: { ...fresh.perMarket, ...((saved as Settings).perMarket ?? {}) } });
 
 export default function SettingsPage() {
   const [s, setS, update] = useLocalState<Settings>("radar.settings", defaultSettings, mergeSettings);
@@ -16,6 +14,7 @@ export default function SettingsPage() {
   const m = s.perMarket[mk];
   const setM = (patch: Partial<MarketSettings>) => update((v) => ({ ...v, perMarket: { ...v.perMarket, [mk]: { ...v.perMarket[mk], ...patch } } }));
   const [brandDraft, setBrandDraft] = useState("");
+  const [kwDraft, setKwDraft] = useState("");
   const [importMsg, setImportMsg] = useState("");
   const [catDraft, setCatDraft] = useState({ name: "", code: "" });
 
@@ -36,6 +35,9 @@ export default function SettingsPage() {
             </select>
             <NumInput value={s.minMarginPct} onChange={(v) => setS({ ...s, minMarginPct: v ?? 0 })} min={0} />
           </div>
+        </Field>
+        <Field label="목표 마진율(%)" hint="판매가 역산용 임시 기본값 30%. 최소 마진율과 별개입니다">
+          <NumInput value={s.targetMarginPct} min={0} onChange={(v) => setS({ ...s, targetMarginPct: Math.max(0, v ?? 0) })} />
         </Field>
         <Field label="Top Sales 최소 sold 수" hint="정수. 이 수치 미만 상품은 건너뜁니다">
           <NumInput value={s.minSold} step={1} min={0} onChange={(v) => setS({ ...s, minSold: Math.max(0, Math.round(v ?? 0)) })} />
@@ -118,6 +120,21 @@ export default function SettingsPage() {
           <TextInput value={brandDraft} onChange={setBrandDraft} placeholder="브랜드 추가" />
           <button onClick={() => { const v = brandDraft.trim(); if (v && !m.excludedBrands.includes(v)) setM({ excludedBrands: [...m.excludedBrands, v] }); setBrandDraft(""); }}>추가</button>
         </div>
+      </div>
+
+      <h2>금지·제한 키워드 ({MARKETS[mk].name})</h2>
+      <p className="muted">등록 전 검사에 쓰는 목록입니다. 기본으로 들어 있는 단어는 <b>시험용 샘플</b>이며 쇼피의 국가별 공식 금지·제한 품목과 다를 수 있으니, 공식 정책을 확인해 직접 고치세요. 통과했다고 등록이 허용되는 것은 아닙니다.</p>
+      <div className="row">
+        {m.prohibitedKeywords.map((k, i) => (
+          <span key={k + i} className="row" style={{ border: "1px solid var(--line)", borderRadius: 14, padding: "2px 10px" }}>
+            {k}
+            <button className="danger" style={{ border: 0, padding: 0 }} aria-label={`${k} 삭제`} onClick={() => setM({ prohibitedKeywords: m.prohibitedKeywords.filter((_, j) => j !== i) })}>×</button>
+          </span>
+        ))}
+      </div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <TextInput value={kwDraft} onChange={setKwDraft} placeholder="키워드 추가" />
+        <button onClick={() => { const v = kwDraft.trim(); if (v && !m.prohibitedKeywords.includes(v)) setM({ prohibitedKeywords: [...m.prohibitedKeywords, v] }); setKwDraft(""); }}>추가</button>
       </div>
 
       <h2>구매처 (비교 사이트)</h2>

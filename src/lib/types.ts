@@ -4,6 +4,8 @@ import type { TemplateConfig } from "./template";
 
 export interface MarketSettings {
   excludedBrands: string[];
+  /** 등록 전 검사에 쓰는 금지·제한 키워드. 쇼피 공식 목록이 아니라 사용자가 관리한다 */
+  prohibitedKeywords: string[];
 }
 
 export interface PurchaseSite {
@@ -27,6 +29,8 @@ export interface Settings {
   markets: MarketCode[];
   perMarket: Record<MarketCode, MarketSettings>;
   minMarginPct: number;
+  /** 판매가 역산에 쓰는 목표 마진율(%). 임시 기본값이며 설정에서 바꾼다 */
+  targetMarginPct: number;
   /** Top Sales 상품의 최소 총 sold */
   minSold: number;
   /** Latest(신규) 상품 기준. 임시 기본값이며 설정에서 바꾼다 */
@@ -77,6 +81,8 @@ export interface Product {
   nameEn: string;
   nameLocal: string;
   nameKo: string;
+  descriptionKo?: string;
+  descriptionEn?: string;
   weightG: number | null;
   weightSource: "추정" | "실측" | "";
   mainImageUrl: string;
