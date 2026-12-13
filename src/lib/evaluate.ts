@@ -3,10 +3,6 @@ import { isExcludedBrand, type MarketCode } from "./markets";
 import { computeSheetMargin, layoutOf, toSheetPurchase } from "./template";
 import type { EvaluatedRow, OptionRow, Product, RowStatus, Settings } from "./types";
 
-/**
- * 상품의 옵션 행 하나를 판정한다. 제외 브랜드 → sold 미달 → 마진 순으로 본다.
- * 마진은 마진차트 시트와 같은 공식이다(마진율 = 마진 ÷ (노출 판매가 × 환율), 구매 부가세 환급 ÷1.1 반영).
- */
 const DAY_MS = 86_400_000;
 
 /** 등록일부터 now까지 경과일(올림 없이 내림, 최소 1). 날짜를 읽을 수 없으면 null */
@@ -32,6 +28,10 @@ function salesGate(settings: Settings, product: Product, now: Date): [RowStatus,
   return null;
 }
 
+/**
+ * 상품의 옵션 행 하나를 판정한다. 제외 브랜드 → 판매량 기준(구분별) → 마진 순으로 본다.
+ * 마진은 마진차트 시트와 같은 공식이다(마진율 = 마진 ÷ (노출 판매가 × 환율), 구매 부가세 환급 ÷1.1 반영).
+ */
 export function evaluateRow(settings: Settings, market: MarketCode, product: Product, option: OptionRow, now: Date = new Date()): EvaluatedRow {
   const base: EvaluatedRow = {
     product,
