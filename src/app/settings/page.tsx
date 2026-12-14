@@ -17,6 +17,20 @@ export default function SettingsPage() {
   const [kwDraft, setKwDraft] = useState("");
   const [importMsg, setImportMsg] = useState("");
   const [catDraft, setCatDraft] = useState({ name: "", code: "" });
+  const [agentMsg, setAgentMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function checkAgent() {
+    setAgentMsg(null);
+    try {
+      const res = await fetch(`${s.agent.url.replace(/\/+$/, "")}/health`, { headers: { "x-agent-token": s.agent.token } });
+      if (res.status === 401) return setAgentMsg({ ok: false, text: "도우미는 켜져 있지만 토큰이 다릅니다. 도우미 창에 표시된 토큰을 다시 붙여 넣으세요." });
+      if (!res.ok) return setAgentMsg({ ok: false, text: `도우미 응답 오류(${res.status})` });
+      const d = (await res.json()) as { sources?: string[] };
+      setAgentMsg({ ok: true, text: `연결됨 · 조회 사이트: ${(d.sources ?? []).join(", ")}` });
+    } catch {
+      setAgentMsg({ ok: false, text: "도우미에 연결하지 못했습니다. 내 PC에서 도우미(start.bat)가 켜져 있는지, 주소가 맞는지 확인하세요. 브라우저가 '로컬 네트워크 접근' 허용을 물으면 허용해야 합니다." });
+    }
+  }
 
   const dupCodes = s.categories.filter((c, i) => s.categories.findIndex((x) => x.code === c.code) !== i).map((c) => c.code);
 
@@ -55,6 +69,21 @@ export default function SettingsPage() {
         </Field>
       </div>
       <div className="row"><button onClick={() => setS({ ...s, latest: { ...DEFAULT_LATEST } })}>신규 기준 기본값으로 되돌리기</button></div>
+
+      <h2>최저가 조회 도우미 (내 PC)</h2>
+      <p className="muted">다나와·에누리 최저가는 내 PC에서 도는 도우미가 조회합니다. 저장소의 <code>agent</code> 폴더에서 <code>start.bat</code>을 실행하면 창에 주소와 토큰이 나타납니다. 토큰은 이 브라우저에만 저장됩니다.</p>
+      <div className="grid">
+        <Field label="도우미 주소" hint="기본값 http://localhost:4777">
+          <TextInput value={s.agent.url} onChange={(v) => setS({ ...s, agent: { ...s.agent, url: v } })} />
+        </Field>
+        <Field label="접속 토큰" hint="도우미 창에 표시된 값">
+          <TextInput value={s.agent.token} onChange={(v) => setS({ ...s, agent: { ...s.agent, token: v } })} />
+        </Field>
+      </div>
+      <div className="row">
+        <button onClick={checkAgent} disabled={!s.agent.url || !s.agent.token}>연결 확인</button>
+        {agentMsg && <span className={agentMsg.ok ? "ok" : "bad"}>{agentMsg.text}</span>}
+      </div>
 
       <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
       <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>

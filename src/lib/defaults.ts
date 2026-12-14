@@ -16,6 +16,7 @@ export const defaultSettings = (): Settings => ({
   perMarket: Object.fromEntries(MARKET_CODES.map((c) => [c, emptyMarketSettings(c)])) as Settings["perMarket"],
   minMarginPct: 20,
   targetMarginPct: 30,
+  agent: { url: "http://localhost:4777", token: "" },
   minSold: 30,
   latest: { ...DEFAULT_LATEST },
   template: null,
@@ -51,5 +52,5 @@ export function mergeSettings(saved: unknown, fresh: Settings): Settings {
   const s = (saved ?? {}) as Partial<Settings>;
   const perMarket = { ...fresh.perMarket };
   for (const c of MARKET_CODES) perMarket[c] = { ...fresh.perMarket[c], ...(s.perMarket?.[c] ?? {}) };
-  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) } };
+  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) }, agent: { ...fresh.agent, ...(s.agent ?? {}) } };
 }

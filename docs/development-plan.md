@@ -1,6 +1,6 @@
 # 소싱레이더 개발 계획서
 
-최종 갱신: 2026-12-13 · 브랜치 `claude/determined-bohr-4bvxdk` · PR #1(초안, 대상 `main`)
+최종 갱신: 2026-12-14 · 브랜치 `claude/determined-bohr-4bvxdk` · PR #1(초안, 대상 `main`)
 
 ## 1. 한 줄 요약
 
@@ -17,7 +17,8 @@
 | 설정 가져오기 | 완료 | 사용자의 마진차트 xlsx를 올려 수수료·환율·배송비 읽기 |
 | Excel 내보내기 | 완료 | 원본과 같은 시트명·열·수식·서식. 선택한 시장 1개의 노출가만 채움 |
 | SKU 부여 | 완료 | 브랜드 코드 충돌 시 건너뛰고 안내 |
-| 최저가 자동 조회(네이버) | 구현 완료, **실조회 미검증** | 키 없이 가짜 응답으로만 시험 |
+| 최저가 자동 조회(네이버) | 보류 | 네이버 쇼핑 검색 API를 새로 발급할 수 없어 보임(API HUB·개발자센터에 항목 없음). 코드는 남겨 둠 |
+| 최저가 자동 조회(다나와·에누리, 내 PC 도우미) | 구현 완료, **실사이트 미검증** | `agent/`(Playwright, 윈도우 `start.bat`). 가짜 화면으로만 시험 |
 | **쇼피 상품 수집·잘 팔리는 상품 선별** | **미구현(수동 입력)** | 쇼피 공식 API 없음. 제3자 서비스 비교는 `docs/shopee-data-providers.md` |
 | 신규(Latest) 인기상품 기준·구분별 결과 | 완료(임시 기본값) | 등록 30일 이내·하루 0.5개 이상. 설정에서 변경, 구분별 보기·Excel |
 | 가공 1단계(영문 번역·판매가 역산·금지 키워드 검사) | 구현 완료, **AI 실호출 미검증** | 번역은 가짜 응답으로만 시험. 판매가 역산은 마진 공식 검산 포함 |
@@ -42,7 +43,8 @@ src/app/
   settings/page.tsx  설정(마진차트 파일 가져오기, 구매처, 카테고리)
   api/export         POST 판정 행 → xlsx
   api/import-template POST xlsx → 수수료·배송비 설정(저장 안 함)
-  api/lowest-price   POST 검색어들 → 네이버 후보
+  api/lowest-price   POST 검색어들 → 네이버 후보(보류, 화면은 미사용)
+agent/               내 PC 도우미: POST /lowest-price → 다나와·에누리 후보(Playwright)
 tests/               margin, evaluate, fixture(원본 대조), sku, naver
 ```
 
@@ -101,7 +103,8 @@ tests/               margin, evaluate, fixture(원본 대조), sku, naver
 
 ### 단계 A — 즉시 (사용자 조치 필요)
 - [ ] Anthropic API 키 발급 → Vercel 환경변수 `ANTHROPIC_API_KEY` 입력 후 번역 1건 검증(사용자 직접, 채팅에 붙이지 말 것)
-- [ ] 네이버 개발자센터에서 앱 등록 → Client ID/Secret 발급(사용자 직접)
+- [ ] 내 PC에서 `agent/start.bat` 실행 → 설정 화면에 주소·토큰 입력 → 실제 상품 몇 개로 조회 시험, 결과가 이상하면 `npm run diagnose` 결과 전달
+- [ ] (보류) 네이버 쇼핑 검색 API 발급 가능 여부 확인
 - [ ] Vercel 환경변수에 두 키 입력 후 새 미리보기 배포
 - [ ] 실제 조회 1건으로 검증(응답 형식, 한도 오류 문구, 일치도 표시)
 - [ ] PR #1 검토·병합 여부 결정
