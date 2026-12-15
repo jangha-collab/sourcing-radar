@@ -11,6 +11,7 @@ import { formatWeight, validateProduct } from "@/lib/validate";
 import { weightPromptFor } from "@/lib/weightPrompt";
 import type { LookupResult, PriceCandidate } from "@/lib/priceSources/types";
 import { suggestPrice } from "@/lib/pricing";
+import { compareProducts, extractAttrs, mergeAttrs, VERDICT_LABEL, VERDICT_ORDER, type Verdict } from "@/lib/matching";
 import { checkProhibited } from "@/lib/prohibited";
 import { toSheetPurchase } from "@/lib/template";
 import type { TranslateResult } from "@/lib/translate";
@@ -169,11 +170,11 @@ export default function WorkPage() {
   }
 
   /** 후보를 해당 상품의 모든 옵션 중 비어 있는 구매가 칸(없으면 첫 옵션)에 적용 */
-  function applyCandidate(p: Product, c: PriceCandidate) {
+  function applyCandidate(p: Product, c: PriceCandidate, verdict?: Verdict) {
     const patch: Partial<OptionRow> = { siteName: c.mall, siteUrl: c.url, basePriceKrw: c.priceKrw, checkedAt: c.checkedAt.slice(0, 16).replace("T", " ") };
     const target = p.options.find((o) => o.basePriceKrw === null) ?? p.options[0];
     patchOption(p.id, target.id, patch);
-    setMsg(`'${c.mall}' ${c.priceKrw.toLocaleString()}원을 옵션 '${target.nameEn || "(이름 없음)"}'에 적용했습니다. 같은 상품인지(용량·구성)를 확인하세요.`);
+    setMsg(`'${c.mall}' ${c.priceKrw.toLocaleString()}원을 옵션 '${target.nameEn || "(이름 없음)"}'에 적용했습니다. ${verdict === "different" ? "⚠ 판별 결과 '다른 상품'입니다. 정말 적용했는지 확인하세요." : "브랜드·모델·용량·구성이 같은 상품인지, 이미지까지 직접 확인하세요."}`);
   }
 
   const copyWeightPrompt = async () => {
@@ -310,21 +311,29 @@ export default function WorkPage() {
             </div>
             {lookups[p.id] && (
               <div style={{ marginTop: 8 }}>
-                <p className="muted">검색어 &quot;{lookups[p.id].query}&quot; · 다나와·에누리 · 가격 낮은 순(중고·렌탈 제외)</p>
+                <p className="muted">검색어 &quot;{lookups[p.id].query}&quot; · 다나와·에누리 · 브랜드·모델·용량·구성이 같은 후보가 위에 옵니다(이미지는 아직 비교하지 않으므로 직접 확인하세요)</p>
                 {lookups[p.id].error && <p className="bad">{lookups[p.id].error}</p>}
                 {lookups[p.id].warnings?.map((w, i) => <p key={i} className="bad">{w}</p>)}
                 {!lookups[p.id].error && lookups[p.id].candidates.length === 0 && <p className="muted">후보가 없습니다. 상품명을 더 구체적으로 적어 보세요.</p>}
                 {lookups[p.id].candidates.length > 0 && (
                   <div className="tablewrap"><table>
-                    <thead><tr><th>판매처</th><th>상품명</th><th>가격(원)</th><th>일치도</th><th /></tr></thead>
+                    <thead><tr><th>판매처</th><th>상품명</th><th>가격(원)</th><th>동일 상품 판별</th><th /></tr></thead>
                     <tbody>
-                      {lookups[p.id].candidates.map((c, k) => (
-                        <tr key={k}>
+                      {(() => {
+                        const ref = { brand: p.brand, ...mergeAttrs([extractAttrs(p.nameKo), extractAttrs(p.nameLocal), extractAttrs(p.nameEn)]) };
+                        return lookups[p.id].candidates
+                          .map((c) => ({ c, m: compareProducts(ref, c.title) }))
+                          .sort((a, b) => VERDICT_ORDER[a.m.verdict] - VERDICT_ORDER[b.m.verdict] || a.c.priceKrw - b.c.priceKrw);
+                      })().map(({ c, m }, k) => (
+                        <tr key={k} style={m.verdict === "different" ? { opacity: 0.5 } : undefined}>
                           <td>{c.mall}</td>
                           <td><a href={c.url} target="_blank" rel="noreferrer">{c.title}</a></td>
                           <td>{c.priceKrw.toLocaleString()}</td>
-                          <td className={c.similarity < 0.6 ? "bad" : ""}>{Math.round(c.similarity * 100)}%{c.similarity < 0.6 ? " · 확인 필요" : ""}</td>
-                          <td><button onClick={() => applyCandidate(p, c)}>적용</button></td>
+                          <td className={m.verdict === "match" ? "ok" : m.verdict === "different" ? "bad" : ""} title={m.reasons.join("\n")}>
+                            {VERDICT_LABEL[m.verdict]}
+                            <div className="muted" style={{ fontSize: 12 }}>{m.reasons.slice(0, 3).join(" · ")}</div>
+                          </td>
+                          <td><button onClick={() => applyCandidate(p, c, m.verdict)}>적용</button></td>
                         </tr>
                       ))}
                     </tbody>
