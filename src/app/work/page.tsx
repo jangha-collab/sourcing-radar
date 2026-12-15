@@ -44,6 +44,8 @@ export default function WorkPage() {
   const [view, setView] = useState<"all" | Product["mode"]>("all");
   const [looking, setLooking] = useState<string | null>(null);
   const [translating, setTranslating] = useState<string | null>(null);
+  const [importing, setImporting] = useState<"top" | "latest" | null>(null);
+  const [importLimit, setImportLimit] = useState(20);
 
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
@@ -111,6 +113,37 @@ export default function WorkPage() {
     }
   }
 
+  /** 내 PC 도우미가 보이는 브라우저로 쇼피 대만 샵을 열어 상품을 읽어 온다. 로그인·보안문자는 사용자가 직접 처리한다 */
+  async function importShop(mode: "top" | "latest") {
+    if (ws.market !== "TW") return setMsg("쇼피 샵 가져오기는 지금 대만만 지원합니다. 시장을 대만으로 바꾸세요.");
+    if (!ws.shop.url.trim()) return setMsg("셀러 샵 URL을 먼저 입력하세요(예: https://shopee.tw/샵이름).");
+    if (!settings.agent.url || !settings.agent.token) return setMsg("도우미가 연결돼 있지 않습니다. 설정의 '최저가 조회 도우미'에서 주소와 토큰을 입력하세요.");
+    setImporting(mode);
+    setMsg("내 PC에 쇼피 창이 열립니다. 로그인이나 보안 확인이 나오면 그 창에서 직접 처리하세요(최대 3분 대기).");
+    try {
+      const res = await fetch(`${settings.agent.url.replace(/\/+$/, "")}/shopee/shop`, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-token": settings.agent.token }, body: JSON.stringify({ url: ws.shop.url.trim(), mode, limit: importLimit }) });
+      const data = (await res.json().catch(() => ({}))) as { products?: { title: string; url: string; priceTwd: number | null; sold: number | null; imageUrl: string; rank: number }[]; error?: string };
+      if (!res.ok) return setMsg(`쇼피 가져오기 실패: ${data.error ?? res.status}`);
+      if (!data.products?.length) return setMsg(data.error ?? "읽어 온 상품이 없습니다.");
+      const label: Product["mode"] = mode === "top" ? "Top Sales" : "Latest";
+      let added = 0;
+      updateWs((w) => {
+        const have = new Set(w.products.map((p) => p.shopeeUrl));
+        const fresh = data.products!.filter((x) => !have.has(x.url)).map((x) => {
+          const p = newProduct(label, x.rank, settings.categories[0]?.code ?? "");
+          return { ...p, shopeeUrl: x.url, sold: x.sold, nameLocal: x.title, mainImageUrl: x.imageUrl, options: [{ ...newOption(), nameLocal: x.title, priceLocal: x.priceTwd, imageUrl: x.imageUrl }] };
+        });
+        added = fresh.length;
+        return { ...w, products: [...w.products, ...fresh] };
+      });
+      setMsg(`${data.products.length}개를 읽어 왔습니다(이미 있는 상품은 건너뜀). 브랜드·한글 상품명·무게·옵션은 비어 있으니 채워야 합니다.${label === "Latest" ? " Latest는 등록일을 읽지 못해 비어 있고, 입력 전에는 '확인 필요'로 나옵니다." : ""}`);
+    } catch {
+      setMsg("도우미에 연결하지 못했습니다. 내 PC에서 도우미(start.bat)가 켜져 있는지 확인하세요.");
+    } finally {
+      setImporting(null);
+    }
+  }
+
   async function translate(targets: Product[]) {
     const items = targets.filter((p) => p.nameKo.trim()).map((p) => ({ id: p.id, nameKo: p.nameKo, descriptionKo: p.descriptionKo ?? "", brand: p.brand }));
     if (!items.length) return setMsg("번역할 한글 상품명이 비어 있습니다.");
@@ -170,6 +203,12 @@ export default function WorkPage() {
         <Field label="가입일(Joined)"><TextInput value={ws.shop.joined} onChange={(v) => updateWs((w) => ({ ...w, shop: { ...w.shop, joined: v } }))} /></Field>
       </div>
       {ws.shop.url && <p><a href={ws.shop.url} target="_blank" rel="noreferrer">원본 샵 열기 ↗</a></p>}
+      <div className="row">
+        <label>가져올 개수 <input type="number" min={1} max={40} value={importLimit} onChange={(e) => setImportLimit(Math.min(40, Math.max(1, Number(e.target.value) || 20)))} style={{ width: 70 }} /></label>
+        <button onClick={() => importShop("top")} disabled={importing !== null}>{importing === "top" ? "가져오는 중…" : "쇼피 Top Sales 가져오기(내 PC)"}</button>
+        <button onClick={() => importShop("latest")} disabled={importing !== null}>{importing === "latest" ? "가져오는 중…" : "쇼피 Latest 가져오기(내 PC)"}</button>
+      </div>
+      <p className="muted">대만 샵만 지원합니다. 내 PC에 쇼피 창이 열리며, 로그인·보안 확인은 직접 처리해야 하고 우회하지 않습니다. 제목·가격·판매 수·이미지·링크만 읽어 오며 나머지는 직접 채웁니다.</p>
 
       <h2>2. 상품 ({ws.products.length})</h2>
       <div className="row">

@@ -69,3 +69,43 @@ describe("화면 읽기 (가짜 화면, 실제 사이트 아님)", () => {
     expect(r.error).toMatch(/거절/);
   });
 });
+
+import { buildShopUrl, extractShopInPage, looksLikeWall, parseCard } from "../lib/shopee.mjs";
+import { parseLowestPrice, parseSold } from "../lib/util.mjs";
+
+describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
+  it("parseSold / parseLowestPrice", () => {
+    expect(parseSold("已售出 1.2萬")).toBe(12000);
+    expect(parseSold("已售出 3,450")).toBe(3450);
+    expect(parseSold("1.5k sold")).toBe(1500);
+    expect(parseSold("없음")).toBeNull();
+    expect(parseLowestPrice("$ 590 - $ 890")).toBe(590);
+    expect(parseLowestPrice("$1,290")).toBe(1290);
+    expect(parseLowestPrice("무료")).toBeNull();
+  });
+  it("buildShopUrl: 쇼피 대만만 허용", () => {
+    expect(buildShopUrl("https://shopee.tw/abc", "top").url).toBe("https://shopee.tw/abc?sortBy=sales&page=0");
+    expect(buildShopUrl("https://shopee.tw/abc", "latest").url).toContain("sortBy=ctime");
+    expect(buildShopUrl("https://example.com/abc", "top").error).toMatch(/쇼피 대만/);
+    expect(buildShopUrl("http://shopee.tw/abc", "top").error).toBeDefined();
+    expect(buildShopUrl("https://shopee.tw/abc", "x").error).toBeDefined();
+  });
+  it("looksLikeWall", () => {
+    expect(looksLikeWall("https://shopee.tw/buyer/login", "")).toBe(true);
+    expect(looksLikeWall("https://shopee.tw/abc", "商品列表")).toBe(false);
+  });
+  it("카드 읽기", async () => {
+    const browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.setContent(`<div>
+      <a href="https://shopee.tw/Product-A-i.111.222?sp_atk=x"><img alt="保濕精華液 50ml" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="/><div>保濕精華液 50ml</div><div>$ 590 - $ 890</div><div>已售出 1.2萬</div></a>
+      <a href="https://shopee.tw/Product-B-i.111.333"><div>防曬乳 SPF50</div><div>$1,290</div><div>已售出 85</div></a>
+      <a href="https://shopee.tw/Product-A-i.111.222?dup=1"><div>중복</div></a></div>`);
+    const cards = await page.evaluate(extractShopInPage, { max: 10 });
+    expect(cards).toHaveLength(2);
+    const a = parseCard(cards[0]), b = parseCard(cards[1]);
+    expect(a).toMatchObject({ title: "保濕精華液 50ml", url: "https://shopee.tw/Product-A-i.111.222", priceTwd: 590, sold: 12000, imageUrl: "" });
+    expect(b).toMatchObject({ title: "防曬乳 SPF50", priceTwd: 1290, sold: 85 });
+    await browser.close();
+  }, 60000);
+});

@@ -1,6 +1,9 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { launchBrowser, newPage } from "./lib/browser.mjs";
+import { launchBrowser, launchPersistent, newPage } from "./lib/browser.mjs";
+import { buildShopUrl, collectShop } from "./lib/shopee.mjs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { lookupAll } from "./lib/lookup.mjs";
 import { SOURCES } from "./lib/sources.mjs";
 import { loadToken } from "./lib/token.mjs";
@@ -75,6 +78,29 @@ const server = createServer(async (req, res) => {
     } finally {
       busy = false;
       await closePage?.().catch(() => {});
+    }
+  }
+  if (req.method === "POST" && req.url === "/shopee/shop") {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: "요청 형식이 올바르지 않습니다." }); }
+    const built = buildShopUrl(body.url, body.mode);
+    if (built.error) return send(res, 400, { error: built.error });
+    const limit = Math.min(Math.max(Number(body.limit) || 20, 1), 40);
+    if (busy) return send(res, 429, { error: "이미 조회 중입니다. 끝난 뒤 다시 시도하세요." });
+    busy = true;
+    let ctx = null;
+    try {
+      console.log(`[쇼피] ${body.mode} · 최대 ${limit}개 · 브라우저 창이 열립니다. 로그인·보안 확인이 나오면 직접 처리하세요.`);
+      ctx = await launchPersistent(join(dirname(fileURLToPath(import.meta.url)), ".profile"));
+      const page = ctx.pages()[0] ?? (await ctx.newPage());
+      const out = await collectShop(page, built.url, { limit, log: (m) => console.log("  " + m) });
+      return send(res, 200, out);
+    } catch (e) {
+      console.error("[오류]", e && e.message);
+      return send(res, 500, { error: e && e.message ? String(e.message).slice(0, 300) : "쇼피 수집 중 오류가 발생했습니다." });
+    } finally {
+      busy = false;
+      await ctx?.close().catch(() => {});
     }
   }
   send(res, 404, { error: "없는 주소입니다." });

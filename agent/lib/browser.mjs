@@ -26,3 +26,15 @@ export async function newPage(browser) {
   });
   return { page, close: () => context.close() };
 }
+
+/** 쇼피처럼 로그인이 필요한 사이트용: 보이는 창 + 로그인이 남는 전용 프로필(.profile) */
+export async function launchPersistent(profileDir) {
+  const order = process.env.AGENT_BROWSER_CHANNEL ? [process.env.AGENT_BROWSER_CHANNEL] : ["chrome", "msedge", "chromium"];
+  let lastErr;
+  for (const ch of order) {
+    try {
+      return await chromium.launchPersistentContext(profileDir, { headless: false, locale: "zh-TW", viewport: { width: 1280, height: 900 }, ...(ch === "chromium" ? {} : { channel: ch }) });
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error("브라우저를 시작하지 못했습니다. (" + String(lastErr && lastErr.message).split("\n")[0] + ")");
+}

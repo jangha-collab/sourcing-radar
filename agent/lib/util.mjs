@@ -49,3 +49,19 @@ export function detectBlock(status, text) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const jitter = (min, max) => min + Math.random() * (max - min);
+
+/** "已售出 1.2萬", "已售出 3,450", "1.5k sold" → 판매 수. 못 읽으면 null */
+export function parseSold(text) {
+  if (typeof text !== "string") return null;
+  const m = text.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(萬|万|k|K)?/);
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2] === "萬" || m[2] === "万" ? 10000 : m[2] ? 1000 : 1);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+/** "$1,290", "$ 590 - $ 890" → 가장 낮은 가격. 없으면 null */
+export function parseLowestPrice(text) {
+  if (typeof text !== "string") return null;
+  const nums = [...text.replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0])).filter((n) => n > 0);
+  return nums.length ? Math.min(...nums) : null;
+}
