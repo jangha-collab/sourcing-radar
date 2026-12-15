@@ -7,6 +7,7 @@ export function buildShopUrl(input, mode) {
   let u;
   try { u = new URL(String(input).trim()); } catch { return { error: "샵 주소 형식이 올바르지 않습니다." }; }
   if (u.protocol !== "https:" || u.hostname !== "shopee.tw") return { error: "쇼피 대만(https://shopee.tw/...) 샵 주소만 지원합니다." };
+  if (u.pathname.replace(/\//g, "") === "") return { error: "셀러 샵 주소가 필요합니다. 예: https://shopee.tw/샵이름 (쇼피 첫 화면 주소가 아니라 샵 페이지 주소)" };
   if (!MODES[mode]) return { error: "mode는 top 또는 latest여야 합니다." };
   u.searchParams.set("sortBy", MODES[mode]);
   u.searchParams.set("page", "0");

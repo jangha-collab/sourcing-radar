@@ -88,6 +88,7 @@ describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
     expect(buildShopUrl("https://shopee.tw/abc", "latest").url).toContain("sortBy=ctime");
     expect(buildShopUrl("https://example.com/abc", "top").error).toMatch(/쇼피 대만/);
     expect(buildShopUrl("http://shopee.tw/abc", "top").error).toBeDefined();
+    expect(buildShopUrl("https://shopee.tw/", "top").error).toMatch(/샵 주소/);
     expect(buildShopUrl("https://shopee.tw/abc", "x").error).toBeDefined();
   });
   it("looksLikeWall", () => {
