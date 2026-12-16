@@ -174,7 +174,7 @@ export default function WorkPage() {
     const patch: Partial<OptionRow> = { siteName: c.mall, siteUrl: c.url, basePriceKrw: c.priceKrw, checkedAt: c.checkedAt.slice(0, 16).replace("T", " ") };
     const target = p.options.find((o) => o.basePriceKrw === null) ?? p.options[0];
     patchOption(p.id, target.id, patch);
-    setMsg(`'${c.mall}' ${c.priceKrw.toLocaleString()}원을 옵션 '${target.nameEn || "(이름 없음)"}'에 적용했습니다. ${verdict === "different" ? "⚠ 판별 결과 '다른 상품'입니다. 정말 적용했는지 확인하세요." : "브랜드·모델·용량·구성이 같은 상품인지, 이미지까지 직접 확인하세요."}`);
+    setMsg(`'${c.mall}' ${c.priceKrw.toLocaleString()}원을 옵션 '${target.nameEn || "(이름 없음)"}'에 적용했습니다. ${verdict === "different" ? "⚠ 판별 결과 '다른 상품'입니다. 정말 적용했는지 확인하세요." : "브랜드·모델·용량·구성이 같은 상품인지 상품 페이지에서 확인하세요."}`);
   }
 
   const copyWeightPrompt = async () => {
@@ -311,7 +311,7 @@ export default function WorkPage() {
             </div>
             {lookups[p.id] && (
               <div style={{ marginTop: 8 }}>
-                <p className="muted">검색어 &quot;{lookups[p.id].query}&quot; · 다나와·에누리 · 브랜드·모델·용량·구성이 같은 후보가 위에 옵니다(이미지는 아직 비교하지 않으므로 직접 확인하세요)</p>
+                <p className="muted">검색어 &quot;{lookups[p.id].query}&quot; · 다나와·에누리 · 브랜드·모델·용량·구성이 같은 후보가 위에 옵니다(이미지는 비교 대상이 아닙니다. 이름의 속성만 비교합니다)</p>
                 {lookups[p.id].error && <p className="bad">{lookups[p.id].error}</p>}
                 {lookups[p.id].warnings?.map((w, i) => <p key={i} className="bad">{w}</p>)}
                 {!lookups[p.id].error && lookups[p.id].candidates.length === 0 && <p className="muted">후보가 없습니다. 상품명을 더 구체적으로 적어 보세요.</p>}
