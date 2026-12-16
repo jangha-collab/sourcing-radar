@@ -20,6 +20,21 @@ export function buildShopUrl(input, mode) {
   return { url: u.toString(), market };
 }
 
+/** 키워드 검색 결과를 판매순/최신순으로 여는 주소. 키워드는 길이만 제한하고 그대로 인코딩한다 */
+export function buildSearchUrl(market, keyword, mode) {
+  const host = MARKET_HOSTS[market];
+  if (!host) return { error: "시장은 TW, SG, MY, PH 중 하나여야 합니다." };
+  const kw = String(keyword ?? "").trim();
+  if (!kw) return { error: "검색 키워드가 비어 있습니다." };
+  if (kw.length > 80) return { error: "키워드가 너무 깁니다(80자 이내)." };
+  if (!MODES[mode]) return { error: "mode는 top 또는 latest여야 합니다." };
+  const u = new URL(`https://${host}/search`);
+  u.searchParams.set("keyword", kw);
+  u.searchParams.set("sortBy", MODES[mode]);
+  u.searchParams.set("page", "0");
+  return { url: u.toString(), market };
+}
+
 /** 화면 안에서 실행: 상품 링크(…-i.샵ID.상품ID)가 있는 카드에서 제목·가격·판매 수·이미지를 읽는다 */
 export function extractShopInPage({ max }) {
   const seen = new Map();

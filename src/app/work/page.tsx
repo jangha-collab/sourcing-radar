@@ -49,6 +49,7 @@ export default function WorkPage() {
   const [translating, setTranslating] = useState<string | null>(null);
   const [importing, setImporting] = useState<"top" | "latest" | null>(null);
   const [importLimit, setImportLimit] = useState(20);
+  const [searchText, setSearchText] = useState("");
 
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
@@ -117,16 +118,34 @@ export default function WorkPage() {
   }
 
   /** 내 PC 도우미가 보이는 브라우저로 쇼피 대만 샵을 열어 상품을 읽어 온다. 로그인·보안문자는 사용자가 직접 처리한다 */
-  async function importShop(mode: "top" | "latest") {
+  const hostOf = (u: string) => { try { return new URL(u.trim()).hostname; } catch { return ""; } };
+
+  /** 샵 URL로 가져오기 */
+  function importShop(mode: "top" | "latest") {
     if (!ws.shop.url.trim()) return setMsg("셀러 샵 URL을 먼저 입력하세요(예: https://shopee.sg/샵이름).");
-    const host = (() => { try { return new URL(ws.shop.url.trim()).hostname; } catch { return ""; } })();
     const want = SHOPEE_HOST[ws.market];
-    if (host !== want) return setMsg(`선택한 시장(${MARKETS[ws.market].name})의 샵 주소(https://${want}/...)가 아닙니다. 시장과 샵 주소의 나라를 맞춰 주세요.`);
+    if (hostOf(ws.shop.url) !== want) return setMsg(`선택한 시장(${MARKETS[ws.market].name})의 샵 주소(https://${want}/...)가 아닙니다. 시장과 샵 주소의 나라를 맞춰 주세요.`);
+    return importFrom(mode, { url: ws.shop.url.trim() });
+  }
+
+  /** 키워드 또는 카테고리 주소로 가져오기 */
+  function importSearch(mode: "top" | "latest") {
+    const q = searchText.trim();
+    if (!q) return setMsg("검색 키워드나 카테고리 주소를 입력하세요(예: vitamin c, 또는 https://shopee.sg/Beauty-cat.…).");
+    if (/^https?:\/\//i.test(q)) {
+      const want = SHOPEE_HOST[ws.market];
+      if (hostOf(q) !== want) return setMsg(`선택한 시장(${MARKETS[ws.market].name})의 카테고리 주소(https://${want}/...)가 아닙니다. 시장과 주소의 나라를 맞춰 주세요.`);
+      return importFrom(mode, { url: q });
+    }
+    return importFrom(mode, { keyword: q, market: ws.market });
+  }
+
+  async function importFrom(mode: "top" | "latest", target: { url: string } | { keyword: string; market: string }) {
     if (!settings.agent.url || !settings.agent.token) return setMsg("도우미가 연결돼 있지 않습니다. 설정의 '최저가 조회 도우미'에서 주소와 토큰을 입력하세요.");
     setImporting(mode);
     setMsg("내 PC에 쇼피 창이 열립니다. 로그인이나 보안 확인이 나오면 그 창에서 직접 처리하세요(최대 3분 대기).");
     try {
-      const res = await fetch(`${settings.agent.url.replace(/\/+$/, "")}/shopee/shop`, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-token": settings.agent.token }, body: JSON.stringify({ url: ws.shop.url.trim(), mode, limit: importLimit }) });
+      const res = await fetch(`${settings.agent.url.replace(/\/+$/, "")}/shopee/shop`, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-token": settings.agent.token }, body: JSON.stringify({ ...target, mode, limit: importLimit }) });
       const data = (await res.json().catch(() => ({}))) as { products?: { title: string; url: string; price: number | null; sold: number | null; imageUrl: string; rank: number }[]; error?: string };
       if (!res.ok) return setMsg(`쇼피 가져오기 실패: ${data.error ?? res.status}`);
       if (!data.products?.length) return setMsg(data.error ?? "읽어 온 상품이 없습니다.");
@@ -213,6 +232,12 @@ export default function WorkPage() {
         <button onClick={() => importShop("top")} disabled={importing !== null}>{importing === "top" ? "가져오는 중…" : "쇼피 Top Sales 가져오기(내 PC)"}</button>
         <button onClick={() => importShop("latest")} disabled={importing !== null}>{importing === "latest" ? "가져오는 중…" : "쇼피 Latest 가져오기(내 PC)"}</button>
       </div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <label style={{ flex: 1, minWidth: 260 }}>키워드 또는 카테고리 주소 <input type="text" value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="예: vitamin c  /  https://shopee.sg/Beauty-cat.…" style={{ width: "100%" }} /></label>
+        <button onClick={() => importSearch("top")} disabled={importing !== null}>키워드·카테고리 Top Sales(내 PC)</button>
+        <button onClick={() => importSearch("latest")} disabled={importing !== null}>키워드·카테고리 Latest(내 PC)</button>
+      </div>
+      <p className="muted">키워드를 넣으면 선택한 시장의 쇼피 검색 결과를 판매순(또는 최신순)으로 읽어 옵니다. 카테고리는 쇼피에서 그 카테고리 페이지를 열어 주소를 복사해 붙여 넣으세요. 여러 샵의 상품이 섞여 나옵니다.</p>
       <p className="muted">대만·싱가포르·말레이시아·필리핀 샵을 지원하며, 시장과 샵 주소의 나라가 같아야 합니다. 내 PC에 쇼피 창이 열리며, 로그인·보안 확인은 직접 처리해야 하고 우회하지 않습니다. 제목·가격·판매 수·이미지·링크만 읽어 오며 나머지는 직접 채웁니다.</p>
 
       <h2>2. 상품 ({ws.products.length})</h2>

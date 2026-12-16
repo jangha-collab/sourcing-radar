@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { launchBrowser, launchPersistent, newPage } from "./lib/browser.mjs";
-import { buildShopUrl, collectShop, localeFor } from "./lib/shopee.mjs";
+import { buildSearchUrl, buildShopUrl, collectShop, localeFor } from "./lib/shopee.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { lookupAll } from "./lib/lookup.mjs";
@@ -83,7 +83,8 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/shopee/shop") {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: "요청 형식이 올바르지 않습니다." }); }
-    const built = buildShopUrl(body.url, body.mode);
+    // 샵·카테고리 주소(url) 또는 키워드 검색(keyword + market)
+    const built = body.keyword ? buildSearchUrl(body.market, body.keyword, body.mode) : buildShopUrl(body.url, body.mode);
     if (built.error) return send(res, 400, { error: built.error });
     const limit = Math.min(Math.max(Number(body.limit) || 20, 1), 40);
     if (busy) return send(res, 429, { error: "이미 조회 중입니다. 끝난 뒤 다시 시도하세요." });

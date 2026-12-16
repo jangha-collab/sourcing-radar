@@ -70,7 +70,7 @@ describe("화면 읽기 (가짜 화면, 실제 사이트 아님)", () => {
   });
 });
 
-import { buildShopUrl, extractShopInPage, looksLikeWall, parseCard } from "../lib/shopee.mjs";
+import { buildSearchUrl, buildShopUrl, extractShopInPage, looksLikeWall, parseCard } from "../lib/shopee.mjs";
 import { parseLowestPrice, parseSold } from "../lib/util.mjs";
 
 describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
@@ -94,6 +94,17 @@ describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
     expect(buildShopUrl("http://shopee.tw/abc", "top").error).toBeDefined();
     expect(buildShopUrl("https://shopee.tw/", "top").error).toMatch(/샵 주소/);
     expect(buildShopUrl("https://shopee.tw/abc", "x").error).toBeDefined();
+  });
+  it("buildSearchUrl: 키워드 검색 주소(판매순/최신순)", () => {
+    expect(buildSearchUrl("SG", "vitamin c", "top")).toMatchObject({ url: "https://shopee.sg/search?keyword=vitamin+c&sortBy=sales&page=0", market: "SG" });
+    expect(buildSearchUrl("TW", "維他命C", "latest").url).toContain("sortBy=ctime");
+    expect(buildSearchUrl("MY", "  ", "top").error).toBeDefined();
+    expect(buildSearchUrl("ID", "x", "top").error).toBeDefined();
+    expect(buildSearchUrl("PH", "x".repeat(81), "top").error).toBeDefined();
+    expect(buildSearchUrl("TW", "x", "zzz").error).toBeDefined();
+  });
+  it("카테고리 주소도 샵 주소와 같은 검사·정렬을 쓴다", () => {
+    expect(buildShopUrl("https://shopee.sg/Beauty-cat.11012345", "top").url).toContain("sortBy=sales");
   });
   it("looksLikeWall", () => {
     expect(looksLikeWall("https://shopee.tw/buyer/login", "")).toBe(true);
