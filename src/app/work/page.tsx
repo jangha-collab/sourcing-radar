@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
 import { defaultSettings, defaultWorkspace, mergeSettings, newId } from "@/lib/defaults";
+import { DEMAND_LABEL, demandScore } from "@/lib/demand";
 import { evaluateAll, skuCandidates } from "@/lib/evaluate";
 import { MARKETS } from "@/lib/markets";
 import { allocateSku, registerBrand, resolveBrand } from "@/lib/sku";
@@ -54,7 +55,16 @@ export default function WorkPage() {
   const market = MARKETS[ws.market];
   const fees = settings.template?.countries[ws.market];
   const rows = useMemo(() => evaluateAll(settings, ws.market, ws.products), [settings, ws.market, ws.products]);
-  const shown = useMemo(() => (view === "all" ? rows : rows.filter((r) => r.product.mode === view)), [rows, view]);
+  const [sortByDemand, setSortByDemand] = useState(false);
+  /** 상품 id → 수요 점수 */
+  const demands = useMemo(() => {
+    const now = new Date();
+    return Object.fromEntries(ws.products.map((p) => [p.id, demandScore(p, settings.demand, now)]));
+  }, [ws.products, settings.demand]);
+  const shown = useMemo(() => {
+    const list = view === "all" ? rows : rows.filter((r) => r.product.mode === view);
+    return sortByDemand ? [...list].sort((a, b) => (demands[b.product.id]?.score ?? -1) - (demands[a.product.id]?.score ?? -1)) : list;
+  }, [rows, view, sortByDemand, demands]);
   const counts = shown.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] ?? 0) + 1), a), {});
 
   const patchProduct = (id: string, patch: Partial<Product>) => updateWs((w) => ({ ...w, products: w.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
@@ -255,6 +265,7 @@ export default function WorkPage() {
           <div className="card" key={p.id}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <strong>{p.mode} #{p.rank ?? "-"} {p.sku && <span className="s-pass">· {p.sku}</span>}</strong>
+              <span className={demands[p.id]?.grade === "높음" ? "ok" : demands[p.id]?.grade === "낮음" ? "bad" : "muted"} title={demands[p.id]?.reasons.join("\n")} style={{ marginLeft: 10 }}>수요 {demands[p.id] ? DEMAND_LABEL(demands[p.id]) : "-"}</span>
               <button className="danger" onClick={() => confirm("이 상품을 삭제할까요?") && updateWs((w) => ({ ...w, products: w.products.filter((x) => x.id !== p.id) }))}>삭제</button>
             </div>
             <div className="grid" style={{ marginTop: 8 }}>
@@ -387,20 +398,23 @@ export default function WorkPage() {
             <option value="Latest">Latest(신규 인기)만</option>
           </select>
         </label>
+        <label><input type="checkbox" checked={sortByDemand} onChange={(e) => setSortByDemand(e.target.checked)} /> 수요 점수 높은 순으로 정렬(내보내기 순서에도 적용)</label>
       </div>
+      <p className="muted">수요 점수는 총 판매량과 하루 평균 판매량(등록일이 있을 때)으로 계산한 참고용 0~100점입니다. 기준은 설정에서 바꿉니다. 가격·광고·시즌은 반영하지 않습니다.</p>
       <p className="muted">Top Sales: 총 sold ≥ {settings.minSold}개 · Latest: 등록 {settings.latest.maxAgeDays}일 이내이고 하루 평균 sold ≥ {settings.latest.minSoldPerDay}개 (설정에서 변경)</p>
       <p>
         {(Object.keys(STATUS_LABEL) as RowStatus[]).map((s) => <span key={s} style={{ marginRight: 12 }} className={`s-${s}`}>{STATUS_LABEL[s]} {counts[s] ?? 0}</span>)}
       </p>
       <div className="tablewrap">
         <table>
-          <thead><tr><th>SKU</th><th>구분</th><th>상품</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
+          <thead><tr><th>SKU</th><th>구분</th><th>상품</th><th>수요</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
           <tbody>
             {shown.map((r: EvaluatedRow) => (
               <tr key={r.option.id}>
                 <td>{r.product.sku || "-"}</td>
                 <td>{r.product.mode}</td>
                 <td>{r.product.nameKo || r.product.nameEn || "(이름 없음)"}</td>
+                <td title={demands[r.product.id]?.reasons.join("\n")}>{demands[r.product.id] ? DEMAND_LABEL(demands[r.product.id]) : "-"}</td>
                 <td>{r.option.nameEn}</td>
                 <td className={`s-${r.status}`}>{STATUS_LABEL[r.status]}</td>
                 <td>{r.effectivePurchaseKrw?.toLocaleString() ?? "-"}</td>

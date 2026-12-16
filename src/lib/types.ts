@@ -33,6 +33,8 @@ export interface Settings {
   targetMarginPct: number;
   /** 내 PC에서 도는 최저가 조회 도우미(Playwright) 접속 정보. 이 브라우저에만 저장된다 */
   agent: { url: string; token: string };
+  /** 수요 점수 기준(임시 기본값, 설정에서 바꾼다) */
+  demand: { soldForFull: number; perDayForFull: number };
   /** Top Sales 상품의 최소 총 sold */
   minSold: number;
   /** Latest(신규) 상품 기준. 임시 기본값이며 설정에서 바꾼다 */

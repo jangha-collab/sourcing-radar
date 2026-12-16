@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
+import { DEFAULT_DEMAND } from "@/lib/demand";
 import { DEFAULT_LATEST, defaultSettings, mergeSettings, newId } from "@/lib/defaults";
 import { isValidCategoryCode } from "@/lib/sku";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
@@ -84,6 +85,18 @@ export default function SettingsPage() {
         <button onClick={checkAgent} disabled={!s.agent.url || !s.agent.token}>연결 확인</button>
         {agentMsg && <span className={agentMsg.ok ? "ok" : "bad"}>{agentMsg.text}</span>}
       </div>
+
+      <h2>수요 점수 기준</h2>
+      <p className="muted">상품의 수요를 0~100점으로 보여 주는 기준입니다. 총 판매량(로그 스케일)과 하루 평균 판매량을 합치며, 등록일이 없으면 총 판매량만 반영합니다. 아래는 임시 기본값이니 실제 잘 팔리는 상품의 사례를 보고 바꾸세요.</p>
+      <div className="grid">
+        <Field label="판매량 만점 기준(총 sold)" hint="이 개수 이상이면 판매량 100점">
+          <NumInput value={s.demand.soldForFull} step={1} min={1} onChange={(v) => setS({ ...s, demand: { ...s.demand, soldForFull: Math.max(1, Math.round(v ?? 1)) } })} />
+        </Field>
+        <Field label="일 판매량 만점 기준(개/일)" hint="하루 평균 이 개수 이상이면 일 판매량 100점">
+          <NumInput value={s.demand.perDayForFull} step={0.5} min={0.1} onChange={(v) => setS({ ...s, demand: { ...s.demand, perDayForFull: Math.max(0.1, v ?? 0.1) } })} />
+        </Field>
+      </div>
+      <div className="row"><button onClick={() => setS({ ...s, demand: { ...DEFAULT_DEMAND } })}>수요 기준 기본값으로 되돌리기</button></div>
 
       <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
       <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>

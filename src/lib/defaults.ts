@@ -1,3 +1,4 @@
+import { DEFAULT_DEMAND } from "./demand";
 import { SAMPLE_PROHIBITED_KEYWORDS } from "./prohibited";
 import { DEFAULT_EXCLUDED_BRANDS, MARKET_CODES, type MarketCode } from "./markets";
 import { emptySkuState } from "./sku";
@@ -17,6 +18,7 @@ export const defaultSettings = (): Settings => ({
   minMarginPct: 20,
   targetMarginPct: 30,
   agent: { url: "http://localhost:4777", token: "" },
+  demand: { ...DEFAULT_DEMAND },
   minSold: 30,
   latest: { ...DEFAULT_LATEST },
   template: null,
@@ -52,5 +54,5 @@ export function mergeSettings(saved: unknown, fresh: Settings): Settings {
   const s = (saved ?? {}) as Partial<Settings>;
   const perMarket = { ...fresh.perMarket };
   for (const c of MARKET_CODES) perMarket[c] = { ...fresh.perMarket[c], ...(s.perMarket?.[c] ?? {}) };
-  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) }, agent: { ...fresh.agent, ...(s.agent ?? {}) } };
+  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) }, agent: { ...fresh.agent, ...(s.agent ?? {}) }, demand: { ...fresh.demand, ...(s.demand ?? {}) } };
 }
