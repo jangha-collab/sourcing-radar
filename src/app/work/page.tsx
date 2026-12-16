@@ -14,6 +14,7 @@ import type { LookupResult, PriceCandidate } from "@/lib/priceSources/types";
 import { suggestPrice } from "@/lib/pricing";
 import { compareProducts, extractAttrs, mergeAttrs, VERDICT_LABEL, VERDICT_ORDER, type Verdict } from "@/lib/matching";
 import { checkProhibited } from "@/lib/prohibited";
+import { CRITERIA, CRITERION_LABEL, RISK_FLAGS, evaluateSelection } from "@/lib/selection";
 import { toSheetPurchase } from "@/lib/template";
 import type { TranslateResult } from "@/lib/translate";
 
@@ -61,6 +62,20 @@ export default function WorkPage() {
     const now = new Date();
     return Object.fromEntries(ws.products.map((p) => [p.id, demandScore(p, settings.demand, now)]));
   }, [ws.products, settings.demand]);
+  /** 상품 id → 아이템 선정 6기준 판정(모든 상품에 같은 규칙) */
+  const selections = useMemo(() => {
+    const now = new Date();
+    return Object.fromEntries(ws.products.map((p) => {
+      const lk = lookups[p.id];
+      let matched: number | null = null;
+      if (lk) {
+        const ref = { brand: p.brand, ...mergeAttrs([extractAttrs(p.nameKo), extractAttrs(p.nameLocal), extractAttrs(p.nameEn)]) };
+        matched = new Set(lk.candidates.filter((c) => compareProducts(ref, c.title).verdict === "match").map((c) => c.mall)).size;
+      }
+      const prohibitedHits = checkProhibited({ a: p.nameEn, b: p.nameKo, c: p.descriptionEn ?? "", d: p.descriptionKo ?? "" }, settings.perMarket[ws.market].prohibitedKeywords).length;
+      return [p.id, evaluateSelection({ product: p, rows: rows.filter((r) => r.product.id === p.id), prohibitedHits, matchedSellers: matched }, settings, settings.selection, now)];
+    }));
+  }, [ws.products, ws.market, rows, lookups, settings]);
   const shown = useMemo(() => {
     const list = view === "all" ? rows : rows.filter((r) => r.product.mode === view);
     return sortByDemand ? [...list].sort((a, b) => (demands[b.product.id]?.score ?? -1) - (demands[a.product.id]?.score ?? -1)) : list;
@@ -291,7 +306,23 @@ export default function WorkPage() {
                 </div>
               </Field>
               <Field label="대표 이미지 URL"><TextInput value={p.mainImageUrl} onChange={(v) => patchProduct(p.id, { mainImageUrl: v })} /></Field>
+              <Field label="평점(1~5)" hint="선정 기준 4"><NumInput value={p.rating ?? null} step={0.1} min={0} onChange={(v) => patchProduct(p.id, { rating: v })} /></Field>
+              <Field label="리뷰 수" hint="선정 기준 4"><NumInput value={p.reviewCount ?? null} step={1} min={0} onChange={(v) => patchProduct(p.id, { reviewCount: v })} /></Field>
+              <Field label="경쟁 상품 수" hint="같은 상품·키워드 검색 결과 수(선정 기준 2)"><NumInput value={p.competitors ?? null} step={1} min={0} onChange={(v) => patchProduct(p.id, { competitors: v })} /></Field>
             </div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <span className="muted">리스크 표시(선정 기준 6):</span>
+              {RISK_FLAGS.map((f) => (
+                <label key={f}><input type="checkbox" checked={(p.riskFlags ?? []).includes(f)} onChange={(e) => patchProduct(p.id, { riskFlags: e.target.checked ? [...(p.riskFlags ?? []), f] : (p.riskFlags ?? []).filter((x) => x !== f) })} /> {f}</label>
+              ))}
+            </div>
+            {selections[p.id] && (
+              <p style={{ fontSize: 13 }} title={selections[p.id].reasons.join("\n")}>
+                <b className={selections[p.id].verdict === "선정" ? "ok" : selections[p.id].verdict === "제외" ? "bad" : "muted"}>선정 판정: {selections[p.id].verdict}</b>
+                {" "}(종합 {selections[p.id].total ?? "-"}점, 판단 가능 {selections[p.id].knownCount}/6) · {CRITERIA.map((k) => `${CRITERION_LABEL[k]} ${selections[p.id].criteria[k].score ?? "?"}`).join(" · ")}
+                <span className="muted"> — {selections[p.id].reasons[0]}</span>
+              </p>
+            )}
             {issues.length > 0 && (
               <ul className="bad" style={{ fontSize: 13 }}>{issues.map((i, k) => <li key={k}>{i.message}</li>)}</ul>
             )}
@@ -407,7 +438,7 @@ export default function WorkPage() {
       </p>
       <div className="tablewrap">
         <table>
-          <thead><tr><th>SKU</th><th>구분</th><th>상품</th><th>수요</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
+          <thead><tr><th>SKU</th><th>구분</th><th>상품</th><th>수요</th><th>선정</th><th>옵션</th><th>판정</th><th>최종 구매가</th><th>국제 배송비(원)</th><th>마진(원)</th><th>마진율</th><th>사유</th></tr></thead>
           <tbody>
             {shown.map((r: EvaluatedRow) => (
               <tr key={r.option.id}>
@@ -415,6 +446,7 @@ export default function WorkPage() {
                 <td>{r.product.mode}</td>
                 <td>{r.product.nameKo || r.product.nameEn || "(이름 없음)"}</td>
                 <td title={demands[r.product.id]?.reasons.join("\n")}>{demands[r.product.id] ? DEMAND_LABEL(demands[r.product.id]) : "-"}</td>
+                <td title={selections[r.product.id]?.reasons.join("\n")}>{selections[r.product.id]?.verdict ?? "-"}</td>
                 <td>{r.option.nameEn}</td>
                 <td className={`s-${r.status}`}>{STATUS_LABEL[r.status]}</td>
                 <td>{r.effectivePurchaseKrw?.toLocaleString() ?? "-"}</td>

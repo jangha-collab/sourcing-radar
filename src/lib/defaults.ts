@@ -1,4 +1,5 @@
 import { DEFAULT_DEMAND } from "./demand";
+import { DEFAULT_SELECTION } from "./selection";
 import { SAMPLE_PROHIBITED_KEYWORDS } from "./prohibited";
 import { DEFAULT_EXCLUDED_BRANDS, MARKET_CODES, type MarketCode } from "./markets";
 import { emptySkuState } from "./sku";
@@ -19,6 +20,7 @@ export const defaultSettings = (): Settings => ({
   targetMarginPct: 30,
   agent: { url: "http://localhost:4777", token: "" },
   demand: { ...DEFAULT_DEMAND },
+  selection: { ...DEFAULT_SELECTION, weights: { ...DEFAULT_SELECTION.weights } },
   minSold: 30,
   latest: { ...DEFAULT_LATEST },
   template: null,
@@ -54,5 +56,5 @@ export function mergeSettings(saved: unknown, fresh: Settings): Settings {
   const s = (saved ?? {}) as Partial<Settings>;
   const perMarket = { ...fresh.perMarket };
   for (const c of MARKET_CODES) perMarket[c] = { ...fresh.perMarket[c], ...(s.perMarket?.[c] ?? {}) };
-  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) }, agent: { ...fresh.agent, ...(s.agent ?? {}) }, demand: { ...fresh.demand, ...(s.demand ?? {}) } };
+  return { ...fresh, ...s, perMarket, latest: { ...fresh.latest, ...(s.latest ?? {}) }, agent: { ...fresh.agent, ...(s.agent ?? {}) }, demand: { ...fresh.demand, ...(s.demand ?? {}) }, selection: { ...fresh.selection, ...(s.selection ?? {}), weights: { ...fresh.selection.weights, ...(s.selection?.weights ?? {}) } } };
 }

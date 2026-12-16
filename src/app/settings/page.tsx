@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Field, NumInput, TextInput } from "@/components/fields";
 import { DEFAULT_DEMAND } from "@/lib/demand";
+import { CRITERIA, CRITERION_LABEL, DEFAULT_SELECTION } from "@/lib/selection";
 import { DEFAULT_LATEST, defaultSettings, mergeSettings, newId } from "@/lib/defaults";
 import { isValidCategoryCode } from "@/lib/sku";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
@@ -97,6 +98,22 @@ export default function SettingsPage() {
         </Field>
       </div>
       <div className="row"><button onClick={() => setS({ ...s, demand: { ...DEFAULT_DEMAND } })}>수요 기준 기본값으로 되돌리기</button></div>
+
+      <h2>아이템 선정 6기준</h2>
+      <p className="muted">시장 수요·경쟁 강도·수익성·고객 니즈/리뷰·공급 안정성·리스크를 0~100점으로 보고, 모든 상품에 같은 규칙으로 &quot;선정/보류/제외&quot;를 냅니다. 근거 데이터가 없는 기준은 0점이 아니라 &quot;판단 불가&quot;로 빼고, 판단 가능한 기준이 최소 개수보다 적으면 &quot;보류&quot;입니다. 아래 값은 임시 기본값입니다.</p>
+      <div className="grid">
+        {CRITERIA.map((k) => (
+          <Field key={k} label={`가중치: ${CRITERION_LABEL[k]}`}>
+            <NumInput value={s.selection.weights[k]} step={1} min={0} onChange={(v) => setS({ ...s, selection: { ...s.selection, weights: { ...s.selection.weights, [k]: Math.max(0, v ?? 0) } } })} />
+          </Field>
+        ))}
+        <Field label="종합 통과 점수" hint="이 점수 이상이면 선정 후보"><NumInput value={s.selection.passTotal} step={1} min={0} onChange={(v) => setS({ ...s, selection: { ...s.selection, passTotal: Math.max(0, v ?? 0) } })} /></Field>
+        <Field label="기준별 최저점" hint="판단 가능한 기준 중 하나라도 미만이면 보류"><NumInput value={s.selection.minEach} step={1} min={0} onChange={(v) => setS({ ...s, selection: { ...s.selection, minEach: Math.max(0, v ?? 0) } })} /></Field>
+        <Field label="최소 판단 가능 기준 수" hint="이보다 적으면 보류(1~6)"><NumInput value={s.selection.minKnown} step={1} min={1} onChange={(v) => setS({ ...s, selection: { ...s.selection, minKnown: Math.min(6, Math.max(1, Math.round(v ?? 4))) } })} /></Field>
+        <Field label="경쟁 상품 만점 기준(개 이하)"><NumInput value={s.selection.competitorsLow} step={1} min={0} onChange={(v) => setS({ ...s, selection: { ...s.selection, competitorsLow: Math.max(0, v ?? 0) } })} /></Field>
+        <Field label="경쟁 상품 0점 기준(개 이상)"><NumInput value={s.selection.competitorsHigh} step={1} min={1} onChange={(v) => setS({ ...s, selection: { ...s.selection, competitorsHigh: Math.max(1, v ?? 1) } })} /></Field>
+      </div>
+      <div className="row"><button onClick={() => setS({ ...s, selection: { ...DEFAULT_SELECTION, weights: { ...DEFAULT_SELECTION.weights } } })}>선정 기준 기본값으로 되돌리기</button></div>
 
       <h2>수수료 · 환율 · 배송비 (마진차트 파일에서 가져오기)</h2>
       <p className="muted">본인이 가진 마진차트 엑셀(&apos;■ 수수료 세팅&apos;, &apos;■ 국가별 배송비&apos; 시트가 있는 파일)을 올리면 저장된 값을 읽어 옵니다. 파일은 서버에 저장하지 않고 읽은 값만 이 브라우저에 보관합니다. 값이 바뀌면 다시 올려 주세요.</p>

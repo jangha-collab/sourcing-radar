@@ -1,6 +1,7 @@
 import type { MarketCode } from "./markets";
 import type { SkuState } from "./sku";
 import type { TemplateConfig } from "./template";
+import type { SelectionConfig } from "./selection";
 
 export interface MarketSettings {
   excludedBrands: string[];
@@ -35,6 +36,8 @@ export interface Settings {
   agent: { url: string; token: string };
   /** 수요 점수 기준(임시 기본값, 설정에서 바꾼다) */
   demand: { soldForFull: number; perDayForFull: number };
+  /** 아이템 선정 6기준의 가중치·통과 기준(임시 기본값) */
+  selection: SelectionConfig;
   /** Top Sales 상품의 최소 총 sold */
   minSold: number;
   /** Latest(신규) 상품 기준. 임시 기본값이며 설정에서 바꾼다 */
@@ -89,6 +92,12 @@ export interface Product {
   descriptionEn?: string;
   weightG: number | null;
   weightSource: "추정" | "실측" | "";
+  /** 선정 기준 입력(없으면 해당 기준은 판단 불가) */
+  rating?: number | null;
+  reviewCount?: number | null;
+  /** 같은 상품·키워드의 경쟁 상품 수 */
+  competitors?: number | null;
+  riskFlags?: string[];
   mainImageUrl: string;
   sku: string; // 통과 후 부여
   options: OptionRow[];
