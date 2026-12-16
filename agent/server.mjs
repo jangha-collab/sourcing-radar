@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { launchBrowser, launchPersistent, newPage } from "./lib/browser.mjs";
-import { buildShopUrl, collectShop } from "./lib/shopee.mjs";
+import { buildShopUrl, collectShop, localeFor } from "./lib/shopee.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { lookupAll } from "./lib/lookup.mjs";
@@ -90,8 +90,8 @@ const server = createServer(async (req, res) => {
     busy = true;
     let ctx = null;
     try {
-      console.log(`[쇼피] ${body.mode} · 최대 ${limit}개 · 브라우저 창이 열립니다. 로그인·보안 확인이 나오면 직접 처리하세요.`);
-      ctx = await launchPersistent(join(dirname(fileURLToPath(import.meta.url)), ".profile"));
+      console.log(`[쇼피 ${built.market}] ${body.mode} · 최대 ${limit}개 · 브라우저 창이 열립니다. 로그인·보안 확인이 나오면 직접 처리하세요.`);
+      ctx = await launchPersistent(join(dirname(fileURLToPath(import.meta.url)), ".profile"), localeFor(built.market));
       const page = ctx.pages()[0] ?? (await ctx.newPage());
       const out = await collectShop(page, built.url, { limit, log: (m) => console.log("  " + m) });
       return send(res, 200, out);

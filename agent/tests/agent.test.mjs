@@ -84,9 +84,13 @@ describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
     expect(parseLowestPrice("무료")).toBeNull();
   });
   it("buildShopUrl: 쇼피 대만만 허용", () => {
-    expect(buildShopUrl("https://shopee.tw/abc", "top").url).toBe("https://shopee.tw/abc?sortBy=sales&page=0");
+    expect(buildShopUrl("https://shopee.tw/abc", "top")).toMatchObject({ url: "https://shopee.tw/abc?sortBy=sales&page=0", market: "TW" });
+    expect(buildShopUrl("https://shopee.sg/abc", "top").market).toBe("SG");
+    expect(buildShopUrl("https://shopee.com.my/abc", "latest").market).toBe("MY");
+    expect(buildShopUrl("https://shopee.ph/abc", "top").market).toBe("PH");
     expect(buildShopUrl("https://shopee.tw/abc", "latest").url).toContain("sortBy=ctime");
-    expect(buildShopUrl("https://example.com/abc", "top").error).toMatch(/쇼피 대만/);
+    expect(buildShopUrl("https://example.com/abc", "top").error).toMatch(/쇼피/);
+    expect(buildShopUrl("https://shopee.co.id/abc", "top").error).toBeDefined();
     expect(buildShopUrl("http://shopee.tw/abc", "top").error).toBeDefined();
     expect(buildShopUrl("https://shopee.tw/", "top").error).toMatch(/샵 주소/);
     expect(buildShopUrl("https://shopee.tw/abc", "x").error).toBeDefined();
@@ -105,8 +109,14 @@ describe("쇼피 샵 읽기 (가짜 화면, 실제 쇼피 아님)", () => {
     const cards = await page.evaluate(extractShopInPage, { max: 10 });
     expect(cards).toHaveLength(2);
     const a = parseCard(cards[0]), b = parseCard(cards[1]);
-    expect(a).toMatchObject({ title: "保濕精華液 50ml", url: "https://shopee.tw/Product-A-i.111.222", priceTwd: 590, sold: 12000, imageUrl: "" });
-    expect(b).toMatchObject({ title: "防曬乳 SPF50", priceTwd: 1290, sold: 85 });
+    expect(a).toMatchObject({ title: "保濕精華液 50ml", url: "https://shopee.tw/Product-A-i.111.222", price: 590, sold: 12000, imageUrl: "" });
+    expect(b).toMatchObject({ title: "防曬乳 SPF50", price: 1290, sold: 85 });
     await browser.close();
   }, 60000);
+  it("영어권(SG·MY·PH) 카드: S$/RM/₱ 가격과 'k sold'", async () => {
+    const mk = (price, sold, title) => parseCard({ url: "https://x/p-i.1.2", imageUrl: "", imageAlt: "", lines: [title, price, sold] });
+    expect(mk("S$12.90", "1.2k sold", "COSRX Snail Essence 100ml")).toMatchObject({ price: 12.9, sold: 1200, title: "COSRX Snail Essence 100ml" });
+    expect(mk("RM 45.00 - RM 60.00", "320 sold", "Hair Serum 50ml")).toMatchObject({ price: 45, sold: 320 });
+    expect(mk("₱1,299", "10k+ sold", "Vitamin C 120 tablets")).toMatchObject({ price: 1299, sold: 10000 });
+  });
 });

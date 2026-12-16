@@ -1,17 +1,23 @@
 import { jitter, parseLowestPrice, parseSold, sleep } from "./util.mjs";
 
 export const MODES = { top: "sales", latest: "ctime" };
+/** 시장 코드 → 쇼피 도메인 */
+export const MARKET_HOSTS = { TW: "shopee.tw", SG: "shopee.sg", MY: "shopee.com.my", PH: "shopee.ph" };
+const LOCALES = { TW: "zh-TW", SG: "en-SG", MY: "en-MY", PH: "en-PH" };
+export const hostMarket = (host) => Object.keys(MARKET_HOSTS).find((m) => MARKET_HOSTS[m] === host) ?? null;
+export const localeFor = (market) => LOCALES[market] ?? "en-US";
 
-/** 쇼피 대만 샵 주소만 받는다. 정렬(Top Sales=판매순 / Latest=최신순) 주소를 만든다. */
+/** 쇼피 4개국(대만·싱가포르·말레이시아·필리핀) 샵 주소만 받는다. 정렬(Top Sales=판매순 / Latest=최신순) 주소를 만든다. */
 export function buildShopUrl(input, mode) {
   let u;
   try { u = new URL(String(input).trim()); } catch { return { error: "샵 주소 형식이 올바르지 않습니다." }; }
-  if (u.protocol !== "https:" || u.hostname !== "shopee.tw") return { error: "쇼피 대만(https://shopee.tw/...) 샵 주소만 지원합니다." };
-  if (u.pathname.replace(/\//g, "") === "") return { error: "셀러 샵 주소가 필요합니다. 예: https://shopee.tw/샵이름 (쇼피 첫 화면 주소가 아니라 샵 페이지 주소)" };
+  const market = u.protocol === "https:" ? hostMarket(u.hostname) : null;
+  if (!market) return { error: "쇼피 대만·싱가포르·말레이시아·필리핀(https://shopee.tw, shopee.sg, shopee.com.my, shopee.ph) 샵 주소만 지원합니다." };
+  if (u.pathname.replace(/\//g, "") === "") return { error: "셀러 샵 주소가 필요합니다. 예: https://shopee.sg/샵이름 (쇼피 첫 화면 주소가 아니라 샵 페이지 주소)" };
   if (!MODES[mode]) return { error: "mode는 top 또는 latest여야 합니다." };
   u.searchParams.set("sortBy", MODES[mode]);
   u.searchParams.set("page", "0");
-  return { url: u.toString() };
+  return { url: u.toString(), market };
 }
 
 /** 화면 안에서 실행: 상품 링크(…-i.샵ID.상품ID)가 있는 카드에서 제목·가격·판매 수·이미지를 읽는다 */
@@ -37,13 +43,14 @@ export function extractShopInPage({ max }) {
 /** 카드의 글줄에서 상품 정보를 뽑는다(순수 함수) */
 export function parseCard(card) {
   const lines = card.lines ?? [];
-  const priceLine = lines.find((l) => /[$＄]|NT/i.test(l) && /\d/.test(l));
-  const soldLine = lines.find((l) => /已售出|已售|sold/i.test(l));
+  const priceLine = lines.find((l) => /[$＄₱]|NT|RM|PHP|SGD/i.test(l) && /\d/.test(l));
+  const soldLine = lines.find((l) => /已售出|已售|\bsold\b/i.test(l));
   const title = (card.imageAlt && card.imageAlt.length > 3 ? card.imageAlt : lines.filter((l) => l !== priceLine && l !== soldLine).sort((a, b) => b.length - a.length)[0]) ?? "";
   return {
     title: title.trim(),
     url: card.url,
-    priceTwd: parseLowestPrice(priceLine ?? ""),
+    /** 현지 통화 가격(시장에 따라 NTD·SGD·MYR·PHP) */
+    price: parseLowestPrice(priceLine ?? ""),
     sold: soldLine ? parseSold(soldLine) : null,
     imageUrl: card.imageUrl && !card.imageUrl.startsWith("data:") ? card.imageUrl : "",
   };
