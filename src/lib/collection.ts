@@ -28,6 +28,10 @@ export interface CollectedRow {
   norm?: { brandKo: string; productKo: string; size: string; searchQuery: string; needsCheck: boolean };
   /** 3단계 한국 최저가 후보(가장 싼 후보). 같은 상품이라는 확정이 아니므로 링크에서 확인해야 한다 */
   lowest?: { mall: string; priceKrw: number; url: string; similarity: number; checkedAt: string } | null;
+  /** 3단계에서 본 가장 싼 후보 몇 개(4단계 AI 확인용) */
+  cands?: { mall: string; title: string; priceKrw: number; url: string; similarity: number }[];
+  /** 4단계 AI 정밀 확인 결과. 없으면 아직 확인하지 않음 */
+  deep?: { verdict: "same" | "different" | "unsure"; pick: number | null; reason: string };
 }
 
 export interface CollectJob {
@@ -125,4 +129,23 @@ export function cheapestCandidate(cands: { mall: string; priceKrw: number; url: 
   if (!ok.length) return null;
   const c = ok.reduce((a, b) => (b.priceKrw < a.priceKrw ? b : a));
   return { mall: c.mall, priceKrw: c.priceKrw, url: c.url, similarity: c.similarity, checkedAt: c.checkedAt };
+}
+
+/** "애매한 상품" 기준(2026-12-17 제안, 사용자 확인 대기): 일치도 60% 미만이거나, 싼 후보 3개의 가격 차이가 20% 이상 */
+export const DEEP_MIN_SIMILARITY = 0.6;
+export const DEEP_PRICE_SPREAD = 0.2;
+
+export function deepCheckReasons(cands: { priceKrw: number; similarity: number }[] | undefined): string[] {
+  if (!cands?.length) return [];
+  const reasons: string[] = [];
+  const sorted = [...cands].sort((a, b) => a.priceKrw - b.priceKrw);
+  if (sorted[0].similarity < DEEP_MIN_SIMILARITY) reasons.push(`최저가 후보 일치도 ${Math.round(sorted[0].similarity * 100)}%`);
+  const top = sorted.slice(0, 3);
+  if (top.length >= 2 && top[0].priceKrw > 0 && (top[top.length - 1].priceKrw - top[0].priceKrw) / top[0].priceKrw >= DEEP_PRICE_SPREAD) reasons.push("싼 후보끼리 가격 차이 20% 이상");
+  return reasons;
+}
+
+/** 후보가 저장돼 있고 애매하며 아직 AI 확인을 안 한 행 */
+export function rowsToDeepCheck(rows: CollectedRow[], limit: number): CollectedRow[] {
+  return rows.filter((r) => !r.deep && deepCheckReasons(r.cands).length > 0).slice(0, limit);
 }

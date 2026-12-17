@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { currencyOf, demandOf, type CollectedRow } from "./collection";
+import { currencyOf, deepCheckReasons, demandOf, type CollectedRow } from "./collection";
 import { MARKETS, MARKET_CODES } from "./markets";
 import type { Settings } from "./types";
 
@@ -36,6 +36,8 @@ export async function buildCollectionWorkbook(rows: CollectedRow[], opt: Collect
     { header: "후보 판매처", key: "lm", width: 14 },
     { header: "후보 일치도", key: "ls", width: 11 },
     { header: "후보 링크", key: "ll", width: 40 },
+    { header: "AI 정밀 확인", key: "dv", width: 12 },
+    { header: "AI 확인 사유", key: "dr", width: 40 },
   ];
   if (opt.includeImages) columns.push({ header: "이미지 링크", key: "image", width: 40 });
   ws.columns = columns;
@@ -62,6 +64,8 @@ export async function buildCollectionWorkbook(rows: CollectedRow[], opt: Collect
       lm: r.lowest?.mall ?? "",
       ls: r.lowest ? Math.round(r.lowest.similarity * 100) / 100 : null,
       ll: r.lowest?.url ?? "",
+      dv: r.deep ? ({ same: "같은 상품 가능성 높음", different: "다른 상품", unsure: "확인 필요" } as const)[r.deep.verdict] : deepCheckReasons(r.cands).length ? "미확인(애매)" : "",
+      dr: r.deep?.reason ?? deepCheckReasons(r.cands).join(", "),
       image: r.imageUrl,
     });
   }
