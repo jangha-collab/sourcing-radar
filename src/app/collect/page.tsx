@@ -1,19 +1,33 @@
 "use client";
 import { useRef, useState } from "react";
 import { defaultSettings, mergeSettings, newId } from "@/lib/defaults";
-import { MAX_JOBS, buildJobs, currencyOf, demandOf, mergeRows, parseTargets, type CollectJob, type CollectMode, type CollectedRow } from "@/lib/collection";
+import { MAX_JOBS, MAX_TARGETS, buildJobs, currencyOf, demandOf, mergeRows, parseTargets, type CollectJob, type CollectMode, type CollectedRow } from "@/lib/collection";
 import { MARKETS, MARKET_CODES, type MarketCode } from "@/lib/markets";
 import type { Settings } from "@/lib/types";
 import { useLocalState } from "@/lib/useLocalState";
 
-interface Saved { text: string; markets: MarketCode[]; modes: CollectMode[]; limit: number; includeImages: boolean; rows: CollectedRow[] }
-const initial = (): Saved => ({ text: "", markets: [...MARKET_CODES], modes: ["Top Sales"], limit: 20, includeImages: true, rows: [] });
+interface Opt { id: string; value: string; on: boolean }
+interface Saved { text?: string; options: Opt[]; markets: MarketCode[]; modes: CollectMode[]; limit: number; includeImages: boolean; rows: CollectedRow[] }
+const PRESETS: Record<string, string[]> = {
+  뷰티: ["vitamin c serum", "sunscreen", "lip tint", "sheet mask", "cushion foundation"],
+  가전: ["air fryer", "hair dryer", "electric kettle", "mini fan", "humidifier"],
+  식품: ["korean ramen", "kimchi", "seaweed snack", "collagen drink", "protein bar"],
+};
+const initial = (): Saved => ({ options: [], markets: [...MARKET_CODES], modes: ["Top Sales"], limit: 20, includeImages: true, rows: [] });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const label = (j: CollectJob) => `${MARKETS[j.market].name} · ${j.mode} · ${j.kind === "keyword" ? j.query : "주소 " + j.query.slice(0, 40)}`;
 
 export default function CollectPage() {
   const [settings] = useLocalState<Settings>("radar.settings", defaultSettings, mergeSettings);
-  const [s, , update] = useLocalState<Saved>("radar.collection", initial, (saved, fresh) => ({ ...fresh, ...(saved as Partial<Saved>) }));
+  const [s, , update] = useLocalState<Saved>("radar.collection", initial, (saved, fresh) => {
+    const o = { ...fresh, ...(saved as Partial<Saved>) };
+    if (!Array.isArray(o.options)) o.options = [];
+    // 예전 직접 입력(text)은 옵션으로 옮긴다
+    if (!o.options.length && o.text) o.options = parseTargets(o.text).map((v) => ({ id: newId(), value: v, on: true }));
+    delete o.text;
+    return o;
+  });
+  const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState("");
   const [log, setLog] = useState<string[]>([]);
@@ -23,8 +37,17 @@ export default function CollectPage() {
   const counts = MARKET_CODES.map((m) => ({ m, n: s.rows.filter((r) => r.market === m).length })).filter((x) => x.n > 0);
   const toggle = <T,>(list: T[], v: T): T[] => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
+  function addOptions(values: string[]) {
+    update((c) => {
+      const have = new Set(c.options.map((o) => o.value));
+      const fresh = parseTargets(values.join("\n")).filter((v) => !have.has(v)).map((v) => ({ id: newId(), value: v, on: true }));
+      return { ...c, options: [...c.options, ...fresh] };
+    });
+  }
+  const setOpt = (id: string, fn: (o: Opt) => Opt | null) => update((c) => ({ ...c, options: c.options.flatMap((o) => (o.id === id ? (fn(o) ? [fn(o)!] : []) : [o])) }));
+
   async function run() {
-    const plan = buildJobs(parseTargets(s.text), s.markets, s.modes);
+    const plan = buildJobs(s.options.filter((o) => o.on).map((o) => o.value), s.markets, s.modes);
     setErrors(plan.errors);
     setLog([]);
     if (plan.errors.length) return;
@@ -83,14 +106,37 @@ export default function CollectPage() {
   return (
     <main>
       <h1>쇼피 수집 → 엑셀</h1>
-      <p className="muted">검색어·카테고리·샵 주소를 한 줄에 하나씩 넣고 시장을 고르면, 내 PC의 도우미가 쇼피 4개국에서 상품을 읽어 와 엑셀로 만들 수 있게 모읍니다. 도우미 연결은 설정에서 합니다. 이 데이터는 이 브라우저에만 저장됩니다.</p>
+      <p className="muted">수집 옵션(검색어·카테고리·샵 주소)을 만들어 체크하고 시장을 고르면, 내 PC의 도우미가 쇼피 4개국에서 상품을 읽어 와 엑셀로 만들 수 있게 모읍니다. 도우미 연결은 설정에서 합니다. 이 데이터는 이 브라우저에만 저장됩니다.</p>
 
       <h2>1. 수집할 대상</h2>
-      <label className="field">
-        <span>검색어 또는 쇼피 카테고리·샵 주소 (한 줄에 하나)</span>
-        <textarea rows={6} value={s.text} onChange={(e) => update((c) => ({ ...c, text: e.target.value }))} placeholder={"예)\nvitamin c\nhttps://shopee.sg/Beauty-cat.…"} />
-        <small>키워드는 선택한 모든 시장에서, 쇼피 주소는 그 주소의 나라에서만 실행합니다. 최대 50줄·작업 {MAX_JOBS}개.</small>
-      </label>
+      <div className="field">
+        <span>수집 옵션 (만들어 두고 체크해서 선택)</span>
+        <div className="row">
+          <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOptions([draft]); setDraft(""); } }} placeholder="검색어 또는 쇼피 카테고리·샵 주소" style={{ flex: 1, minWidth: 220 }} />
+          <button onClick={() => { addOptions([draft]); setDraft(""); }} disabled={!draft.trim()}>옵션 만들기</button>
+        </div>
+        <div className="row">
+          <small>추천 옵션 담기:</small>
+          {Object.entries(PRESETS).map(([k, v]) => <button key={k} onClick={() => addOptions(v)}>{k}</button>)}
+        </div>
+        {s.options.length > 0 && (
+          <div className="row" style={{ marginTop: 4 }}>
+            <button onClick={() => update((c) => ({ ...c, options: c.options.map((o) => ({ ...o, on: true })) }))}>모두 선택</button>
+            <button onClick={() => update((c) => ({ ...c, options: c.options.map((o) => ({ ...o, on: false })) }))}>모두 해제</button>
+            <button className="danger" onClick={() => confirm("옵션을 모두 지울까요?") && update((c) => ({ ...c, options: [] }))}>옵션 비우기</button>
+          </div>
+        )}
+        <div className="row" style={{ marginTop: 4 }}>
+          {s.options.length === 0 && <small>아직 옵션이 없습니다. 위에서 만들거나 추천 옵션을 담으세요.</small>}
+          {s.options.map((o) => (
+            <span key={o.id} className="card" style={{ margin: 0, padding: "4px 8px", display: "inline-flex", gap: 6, alignItems: "center" }}>
+              <label><input type="checkbox" checked={o.on} onChange={() => setOpt(o.id, (x) => ({ ...x, on: !x.on }))} /> {o.value.length > 40 ? o.value.slice(0, 40) + "…" : o.value}</label>
+              <button aria-label="옵션 삭제" onClick={() => setOpt(o.id, () => null)} style={{ padding: "0 6px" }}>×</button>
+            </span>
+          ))}
+        </div>
+        <small>선택한 키워드는 고른 모든 시장에서, 쇼피 주소는 그 주소의 나라에서만 실행합니다. 선택 {s.options.filter((o) => o.on).length}개 · 최대 {MAX_TARGETS}개·작업 {MAX_JOBS}개.</small>
+      </div>
       <div className="row" style={{ marginTop: 8 }}>
         {MARKET_CODES.map((m) => (
           <label key={m}><input type="checkbox" checked={s.markets.includes(m)} onChange={() => update((c) => ({ ...c, markets: toggle(c.markets, m) }))} /> {MARKETS[m].name}</label>
