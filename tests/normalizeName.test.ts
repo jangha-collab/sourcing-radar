@@ -36,3 +36,23 @@ describe("상품명 정리", () => {
     await expect(normalizeItems([{ id: "a", rawName: "x" }], { key: "k", model: "m" }, mk(429))).rejects.toThrow("한도");
   });
 });
+
+import { cheapestCandidate, rowsToLookup, type CollectedRow } from "../src/lib/collection";
+
+describe("정리 → 최저가 연결", () => {
+  const base = { market: "SG", mode: "Top Sales", kind: "keyword", query: "q", rank: 1, title: "t", price: 1, sold: 1, imageUrl: "", url: "u", collectedAt: "" } as const;
+  const row = (id: string, extra: Partial<CollectedRow>) => ({ ...base, id, ...extra }) as CollectedRow;
+  const norm = (searchQuery: string, needsCheck = false) => ({ brandKo: "", productKo: "", size: "", searchQuery, needsCheck });
+
+  it("정리됐고 확인 필요가 아니며 아직 조회 안 한 행만 고른다", () => {
+    const rows = [row("a", {}), row("b", { norm: norm("라네즈 마스크") }), row("c", { norm: norm("x", true) }), row("d", { norm: norm("y"), lowest: null }), row("e", { norm: norm("") })];
+    expect(rowsToLookup(rows, 30).map((r) => r.id)).toEqual(["b"]);
+    expect(rowsToLookup([row("b", { norm: norm("z") }), row("f", { norm: norm("w") })], 1)).toHaveLength(1);
+  });
+
+  it("가장 싼 후보를 고르고, 가격이 없으면 null", () => {
+    const c = (mall: string, priceKrw: number) => ({ mall, priceKrw, url: "", similarity: 0.8, checkedAt: "" });
+    expect(cheapestCandidate([c("A", 9000), c("B", 7000), c("C", 0)])?.mall).toBe("B");
+    expect(cheapestCandidate([])).toBeNull();
+  });
+});

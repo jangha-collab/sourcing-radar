@@ -24,6 +24,10 @@ export interface CollectedRow {
   url: string;
   /** ISO 시각 */
   collectedAt: string;
+  /** 2단계 상품명 정리 결과(AI). 없으면 아직 정리하지 않은 행 */
+  norm?: { brandKo: string; productKo: string; size: string; searchQuery: string; needsCheck: boolean };
+  /** 3단계 한국 최저가 후보(가장 싼 후보). 같은 상품이라는 확정이 아니므로 링크에서 확인해야 한다 */
+  lowest?: { mall: string; priceKrw: number; url: string; similarity: number; checkedAt: string } | null;
 }
 
 export interface CollectJob {
@@ -109,3 +113,16 @@ export function demandOf(r: CollectedRow, cfg: Settings["demand"], now: Date): n
 }
 
 export const currencyOf = (m: MarketCode) => MARKETS[m].currencyLabel;
+
+/** 정리된 검색어가 있고 아직 최저가를 조회하지 않은 행(확인 필요 표시 행은 AI가 못 읽은 것이므로 제외) */
+export function rowsToLookup(rows: CollectedRow[], limit: number): CollectedRow[] {
+  return rows.filter((r) => r.norm && r.norm.searchQuery && !r.norm.needsCheck && r.lowest === undefined).slice(0, limit);
+}
+
+/** 도우미 후보 중 중고·렌탈이 아닌 가장 싼 후보 하나. 후보가 없으면 null */
+export function cheapestCandidate(cands: { mall: string; priceKrw: number; url: string; similarity: number; checkedAt: string }[]) {
+  const ok = cands.filter((c) => c.priceKrw > 0);
+  if (!ok.length) return null;
+  const c = ok.reduce((a, b) => (b.priceKrw < a.priceKrw ? b : a));
+  return { mall: c.mall, priceKrw: c.priceKrw, url: c.url, similarity: c.similarity, checkedAt: c.checkedAt };
+}

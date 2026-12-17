@@ -29,6 +29,13 @@ export async function buildCollectionWorkbook(rows: CollectedRow[], opt: Collect
     { header: "sold(판매 수)", key: "sold", width: 12 },
     { header: "수요 점수(참고)", key: "demand", width: 14 },
     { header: "상품 링크", key: "url", width: 50 },
+    { header: "한국식 상품명(AI 정리)", key: "ko", width: 34 },
+    { header: "한국 검색어", key: "kq", width: 34 },
+    { header: "정리 확인 필요", key: "chk", width: 12 },
+    { header: "한국 최저가 후보(원)", key: "lp", width: 16 },
+    { header: "후보 판매처", key: "lm", width: 14 },
+    { header: "후보 일치도", key: "ls", width: 11 },
+    { header: "후보 링크", key: "ll", width: 40 },
   ];
   if (opt.includeImages) columns.push({ header: "이미지 링크", key: "image", width: 40 });
   ws.columns = columns;
@@ -48,6 +55,13 @@ export async function buildCollectionWorkbook(rows: CollectedRow[], opt: Collect
       sold: r.sold ?? null,
       demand: demandOf(r, opt.demand, now) ?? null,
       url: r.url,
+      ko: r.norm ? [r.norm.brandKo, r.norm.productKo].filter(Boolean).join(" ") : "",
+      kq: r.norm?.searchQuery ?? "",
+      chk: r.norm ? (r.norm.needsCheck ? "확인 필요" : "") : "미정리",
+      lp: r.lowest ? r.lowest.priceKrw : r.norm && !r.norm.needsCheck ? "미조회" : "",
+      lm: r.lowest?.mall ?? "",
+      ls: r.lowest ? Math.round(r.lowest.similarity * 100) / 100 : null,
+      ll: r.lowest?.url ?? "",
       image: r.imageUrl,
     });
   }
