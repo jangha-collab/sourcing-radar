@@ -1,0 +1,21 @@
+{
+  "name": "sourcing-radar-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "소싱레이더 최저가 조회 도우미 (내 PC에서 실행, Playwright)",
+  "scripts": {
+    "start": "node server.mjs",
+    "diagnose": "node diagnose.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "playwright": "1.63.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
