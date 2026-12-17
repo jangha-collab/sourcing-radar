@@ -127,8 +127,24 @@ export default function CollectPage() {
       const res = await fetch(`${settings.agent.url.replace(/\/+$/, "")}/lowest-price`, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-token": settings.agent.token }, body: JSON.stringify({ queries: todo.map((r) => r.norm!.searchQuery) }) });
       const data = (await res.json().catch(() => ({}))) as { results?: { candidates: { mall: string; priceKrw: number; url: string; similarity: number; checkedAt: string }[]; error?: string }[]; error?: string };
       if (!res.ok || !data.results) return setErrors([`최저가 조회 실패: ${data.error ?? res.status}`]);
-      const byId = new Map(todo.map((r, k) => [r.id, data.results![k]]));
-      update((cur) => ({ ...cur, rows: cur.rows.map((r) => { const x = byId.get(r.id); return x ? { ...r, lowest: x.error ? null : cheapestCandidate(x.candidates ?? []) } : r; }) }));
+      type Cand = { mall: string; priceKrw: number; url: string; similarity: number; checkedAt: string };
+      // 쿠팡 파트너스 키가 서버에 있으면 쿠팡 후보도 합친다(없거나 실패하면 다나와·에누리만 쓰고 알린다)
+      let coupang: { candidates: Cand[]; error?: string }[] | null = null;
+      try {
+        const cr = await fetch("/api/coupang-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ queries: todo.map((r) => r.norm!.searchQuery) }) });
+        const cd = (await cr.json().catch(() => ({}))) as { results?: { candidates: Cand[]; error?: string }[]; error?: string };
+        if (cr.ok && cd.results) coupang = cd.results;
+        else setLog((l) => [...l, `쿠팡 조회 건너뜀: ${cd.error ?? cr.status}`]);
+      } catch {
+        setLog((l) => [...l, "쿠팡 조회 건너뜀: 서버에 연결하지 못했습니다."]);
+      }
+      const byId = new Map(todo.map((r, k) => [r.id, { agent: data.results![k], coupang: coupang?.[k] }]));
+      update((cur) => ({ ...cur, rows: cur.rows.map((r) => {
+        const x = byId.get(r.id);
+        if (!x) return r;
+        const cands = [...(x.agent.error ? [] : x.agent.candidates ?? []), ...(x.coupang && !x.coupang.error ? x.coupang.candidates : [])];
+        return { ...r, lowest: cheapestCandidate(cands) };
+      }) }));
       setLog((l) => [...l, `✓ 최저가 조회 ${todo.length}개 완료. 후보는 같은 상품이라는 확정이 아니니 링크에서 확인하세요.`]);
     } catch {
       setErrors(["최저가 도우미에 연결하지 못했습니다. 내 PC에서 도우미(start.bat)가 켜져 있는지 확인하세요."]);
@@ -208,7 +224,7 @@ export default function CollectPage() {
       <div className="row">
         <label><input type="checkbox" checked={s.includeImages} onChange={(e) => update((c) => ({ ...c, includeImages: e.target.checked }))} /> 이미지 링크 포함</label>
         <button onClick={normalizeNames} disabled={!s.rows.length || running || !!busy}>{busy === "normalize" ? "정리 중…" : `상품명 정리(AI) ${s.rows.filter((r) => !r.norm).length}개`}</button>
-        <button onClick={lookupLowest} disabled={!s.rows.length || running || !!busy}>{busy === "lookup" ? "조회 중…" : "한국 최저가 조회(내 PC)"}</button>
+        <button onClick={lookupLowest} disabled={!s.rows.length || running || !!busy}>{busy === "lookup" ? "조회 중…" : "한국 최저가 조회(내 PC·쿠팡)"}</button>
         <button className="primary" onClick={download} disabled={!s.rows.length}>엑셀 다운로드</button>
         <button className="danger" disabled={!s.rows.length || running} onClick={() => confirm("수집한 결과를 모두 지울까요? 엑셀로 받지 않은 데이터는 사라집니다.") && update((c) => ({ ...c, rows: [] }))}>결과 지우기</button>
       </div>
