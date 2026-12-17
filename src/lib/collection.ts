@@ -1,0 +1,111 @@
+import { demandScore } from "./demand";
+import { MARKETS, type MarketCode } from "./markets";
+import type { Settings } from "./types";
+
+/**
+ * 1단계 수집 데이터: 쇼피 4개국 검색·카테고리·샵 결과를 한 줄씩 모아 엑셀로 내보낸다.
+ * 한국 최저가·마진·선정 판정은 이 단계에 포함하지 않는다.
+ */
+export type CollectMode = "Top Sales" | "Latest";
+
+export interface CollectedRow {
+  id: string;
+  market: MarketCode;
+  mode: CollectMode;
+  /** keyword = 검색어, url = 카테고리·샵 주소 */
+  kind: "keyword" | "url";
+  query: string;
+  rank: number | null;
+  title: string;
+  /** 현지 통화 가격(시장 통화) */
+  price: number | null;
+  sold: number | null;
+  imageUrl: string;
+  url: string;
+  /** ISO 시각 */
+  collectedAt: string;
+}
+
+export interface CollectJob {
+  market: MarketCode;
+  mode: CollectMode;
+  kind: "keyword" | "url";
+  query: string;
+}
+
+/** 시장 코드 → 쇼피 도메인(도우미와 같은 규칙) */
+export const SHOPEE_HOSTS: Record<MarketCode, string> = { TW: "shopee.tw", SG: "shopee.sg", MY: "shopee.com.my", PH: "shopee.ph" };
+const hostMarket = (host: string): MarketCode | null => (Object.keys(SHOPEE_HOSTS) as MarketCode[]).find((m) => SHOPEE_HOSTS[m] === host) ?? null;
+
+export const MAX_TARGETS = 50;
+export const MAX_JOBS = 200;
+export const MAX_ROWS = 5000;
+export const MAX_KEYWORD_LEN = 80;
+
+/** 한 줄에 하나씩 적은 검색어·주소를 정리한다(빈 줄·중복 제거) */
+export function parseTargets(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const t = raw.trim();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+export interface JobPlan {
+  jobs: CollectJob[];
+  errors: string[];
+}
+
+/**
+ * 입력한 줄 × 선택한 시장 × 선택한 구분으로 작업 목록을 만든다.
+ * 키워드는 선택한 모든 시장에서, 쇼피 주소는 그 주소의 나라에서만 실행한다.
+ */
+export function buildJobs(targets: string[], markets: MarketCode[], modes: CollectMode[]): JobPlan {
+  const errors: string[] = [];
+  const jobs: CollectJob[] = [];
+  if (!targets.length) errors.push("검색어나 쇼피 주소를 한 줄에 하나씩 입력하세요.");
+  if (targets.length > MAX_TARGETS) errors.push(`한 번에 ${MAX_TARGETS}줄까지 입력할 수 있습니다(현재 ${targets.length}줄).`);
+  if (!modes.length) errors.push("Top Sales 또는 Latest를 하나 이상 고르세요.");
+  if (!markets.length) errors.push("시장을 하나 이상 고르세요.");
+  if (errors.length) return { jobs, errors };
+  for (const t of targets) {
+    if (/^https?:\/\//i.test(t)) {
+      let u: URL | null = null;
+      try { u = new URL(t); } catch { /* 아래에서 처리 */ }
+      const market = u && u.protocol === "https:" ? hostMarket(u.hostname) : null;
+      if (!u || !market) { errors.push(`지원하지 않는 주소입니다(쇼피 대만·싱가포르·말레이시아·필리핀 https 주소만): ${t.slice(0, 60)}`); continue; }
+      if (u.pathname.replace(/\//g, "") === "") { errors.push(`쇼피 첫 화면 주소입니다. 카테고리나 샵 페이지 주소를 넣으세요: ${t.slice(0, 60)}`); continue; }
+      for (const mode of modes) jobs.push({ market, mode, kind: "url", query: t });
+    } else {
+      if (t.length > MAX_KEYWORD_LEN) { errors.push(`키워드가 ${MAX_KEYWORD_LEN}자를 넘습니다: ${t.slice(0, 30)}…`); continue; }
+      for (const market of markets) for (const mode of modes) jobs.push({ market, mode, kind: "keyword", query: t });
+    }
+  }
+  if (jobs.length > MAX_JOBS) errors.push(`작업이 ${jobs.length}개로 너무 많습니다(최대 ${MAX_JOBS}개). 줄 수나 시장을 줄이세요.`);
+  return { jobs: errors.length ? [] : jobs, errors };
+}
+
+const rowKey = (r: Pick<CollectedRow, "market" | "mode" | "url">) => `${r.market}|${r.mode}|${r.url}`;
+
+/** 이미 있는 행과 같은 시장·구분·상품 주소는 건너뛴다. 오래된 행부터 잘라 MAX_ROWS를 지킨다 */
+export function mergeRows(existing: CollectedRow[], incoming: CollectedRow[]): { rows: CollectedRow[]; added: number; skipped: number } {
+  const have = new Set(existing.map(rowKey));
+  const fresh: CollectedRow[] = [];
+  let skipped = 0;
+  for (const r of incoming) {
+    const k = rowKey(r);
+    if (have.has(k)) { skipped++; continue; }
+    have.add(k);
+    fresh.push(r);
+  }
+  const all = [...existing, ...fresh];
+  return { rows: all.length > MAX_ROWS ? all.slice(all.length - MAX_ROWS) : all, added: fresh.length, skipped };
+}
+
+/** 엑셀 한 줄: 수요 점수는 sold만으로 계산한 참고값이다(등록일을 읽지 않으므로) */
+export function demandOf(r: CollectedRow, cfg: Settings["demand"], now: Date): number | null {
+  return demandScore({ sold: r.sold, listedAt: "", mode: r.mode }, cfg, now).score;
+}
+
+export const currencyOf = (m: MarketCode) => MARKETS[m].currencyLabel;
